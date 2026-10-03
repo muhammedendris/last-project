@@ -1,0 +1,196 @@
+"""Tenant, plan, subscription and usage API endpoints."""
+import logging
+
+from drf_spectacular.utils import extend_schema
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.common.enums import Role, TenantType
+from apps.common.permissions import IsSuperAdmin, IsTenantAdmin, RoleBasedAccessPermission
+
+from . import billing, services
+from .constants import PaymentProvider
+from .models import SubscriptionPlan, Tenant
+from .serializers import (
+    ChapaTransactionSerializer,
+    ConsultantDirectorySerializer,
+    SubscriptionPlanSerializer,
+    TenantSerializer,
+    TenantSubscriptionSerializer,
+    UsageSerializer,
+)
+
+logger = logging.getLogger("wcpms")
+
+
+class SubscriptionPlanViewSet(viewsets.ReadOnlyModelViewSet):
+    """Public pricing catalogue (read-only)."""
+
+    queryset = SubscriptionPlan.objects.filter(is_active=True)
+    serializer_class = SubscriptionPlanSerializer
+    permission_classes = [AllowAny]
+    pagination_class = None
+
+
+class TenantViewSet(viewsets.ModelViewSet):
+    """Manage tenants.
+
+    Super Admin manages all tenants (onboarding, suspension). A tenant admin
+    may read and update only their own organisation.
+    """
+
+    serializer_class = TenantSerializer
+    permission_classes = [RoleBasedAccessPermission]
+
+    def get_permissions(self):
+        # Creating/deleting tenants is a platform-level (Super Admin) action.
+        if self.action in {"create", "destroy", "list"}:
+            return [IsSuperAdmin()]
+        return [RoleBasedAccessPermission()]
+
+    def get_queryset(self):
+        user = self.request.user
+        if getattr(user, "is_super_admin", False):
+            return Tenant.objects.all()
+        # Non-super-admins only ever see their own tenant.
+        return Tenant.objects.filter(pk=user.tenant_id)
+
+    @extend_schema(responses=TenantSerializer)
+    @action(detail=False, methods=["get"])
+    def me(self, request):
+        """Return the authenticated user's tenant."""
+        if not request.user.tenant_id:
+            return Response({"detail": "No tenant associated with this user."},
+                            status=status.HTTP_404_NOT_FOUND)
+        tenant = Tenant.objects.get(pk=request.user.tenant_id)
+        return Response(TenantSerializer(tenant).data)
+
+    @extend_schema(responses=UsageSerializer)
+    @action(detail=False, methods=["get"])
+    def usage(self, request):
+        """Return the current tenant's quota usage snapshot."""
+        tenant = Tenant.objects.get(pk=request.user.tenant_id)
+        return Response(services.get_usage(tenant))
+
+    @extend_schema(responses=TenantSubscriptionSerializer)
+    @action(detail=False, methods=["get"], url_path="subscription")
+    def subscription(self, request):
+        """Return the current tenant's subscription."""
+        tenant = Tenant.objects.get(pk=request.user.tenant_id)
+        sub = services.get_or_create_subscription(tenant)
+        return Response(TenantSubscriptionSerializer(sub).data)
+
+    @action(detail=False, methods=["post"], url_path="subscribe",
+            permission_classes=[IsTenantAdmin])
+    def subscribe(self, request):
+        """Change plan.
+
+        The Free tier switches immediately; a paid plan returns a Chapa
+        ``checkout_url`` and only takes effect once the charge is verified.
+        """
+        tenant = Tenant.objects.get(pk=request.user.tenant_id)
+        plan_code = request.data.get("plan_code")
+        if not plan_code:
+            return Response({"detail": "plan_code is required."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        result = billing.start_plan_change(
+            tenant,
+            plan_code,
+            provider=request.data.get("provider") or PaymentProvider.CHAPA,
+            user=request.user,
+            # Only the platform admin may grant a paid plan without paying.
+            allow_manual=getattr(request.user, "is_super_admin", False),
+        )
+        if result["mode"] == "applied":
+            return Response(TenantSubscriptionSerializer(result["subscription"]).data)
+        return Response(result["checkout"])
+
+    @extend_schema(responses=ChapaTransactionSerializer)
+    @action(detail=False, methods=["post"], url_path="chapa/verify",
+            permission_classes=[IsTenantAdmin])
+    def chapa_verify(self, request):
+        """Settle a Chapa payment after the shopper returns from checkout.
+
+        This is also what makes the flow work in local development, where
+        Chapa cannot reach a ``localhost`` callback URL.
+        """
+        tx_ref = request.data.get("tx_ref") or request.query_params.get("tx_ref")
+        if not tx_ref:
+            return Response({"detail": "tx_ref is required."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        txn = billing.verify_chapa_payment(tx_ref, expected_tenant_id=request.user.tenant_id)
+        return Response(ChapaTransactionSerializer(txn).data)
+
+
+class ConsultantDirectoryViewSet(viewsets.ReadOnlyModelViewSet):
+    """``GET /api/v1/consultants/`` — the registered Consultant organisations.
+
+    A Client appointing a Consultant to one of its projects has, by definition,
+    no prior link to that organisation: the two signed up separately. There is
+    therefore nothing to scope the list by, and it returns every *active*
+    Consultant tenant, searchable by name / contact / address.
+
+    This is one of the few endpoints that reads tenant rows other than the
+    caller's own. That is safe for two reasons: ``Tenant`` is not a
+    ``TenantAwareModel`` (it is the isolation root, not an isolated table), and
+    the serializer exposes only the public contact details an organisation
+    publishes in order to be hired.
+    """
+
+    serializer_class = ConsultantDirectorySerializer
+    permission_classes = [RoleBasedAccessPermission]
+    search_fields = ["name", "contact_email", "address"]
+    ordering_fields = ["name", "created_at"]
+    ordering = ["name"]
+    # Mirrors CONSULTANT_ASSIGN_ROLES in apps/projects/views.py — the roles that
+    # may browse the directory are exactly the ones that may appoint from it.
+    role_permissions = {"default": {Role.CLIENT_ADMIN, Role.PROCUREMENT_MANAGER}}
+
+    def get_queryset(self):
+        return Tenant.objects.filter(
+            tenant_type=TenantType.CONSULTANT, is_active=True
+        )
+
+
+class ChapaCallbackView(APIView):
+    """Unauthenticated endpoint Chapa calls once a payment finishes.
+
+    Chapa documents a GET carrying ``{trx_ref, ref_id, status}``; the webhook
+    variant POSTs the same shape, so both are accepted. Nothing in the request
+    is trusted — the handler re-verifies with Chapa before any subscription
+    changes — and it always answers 200 so a fault on our side does not leave
+    Chapa retrying forever.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []  # no tenant context; the tx_ref identifies the tenant
+
+    @extend_schema(responses=None)
+    def get(self, request):
+        return self._handle(request)
+
+    @extend_schema(request=None, responses=None)
+    def post(self, request):
+        return self._handle(request)
+
+    def _handle(self, request):
+        payload = request.data if isinstance(request.data, dict) else {}
+        tx_ref = (
+            payload.get("trx_ref")
+            or payload.get("tx_ref")
+            or request.query_params.get("trx_ref")
+            or request.query_params.get("tx_ref")
+        )
+        if not tx_ref:
+            return Response({"status": "ignored", "detail": "no reference supplied"})
+
+        try:
+            txn = billing.verify_chapa_payment(tx_ref)
+            return Response({"status": txn.status, "tx_ref": tx_ref})
+        except Exception:  # noqa: BLE001 — never surface internals to the gateway
+            logger.exception("Chapa callback verification failed for %s", tx_ref)
+            return Response({"status": "error", "tx_ref": tx_ref})

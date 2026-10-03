@@ -1,0 +1,166 @@
+import { useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
+import { api, errorMessage } from "../lib/apiClient.js";
+import Spinner from "../components/ui/Spinner.jsx";
+import OtpInput from "../components/ui/OtpInput.jsx";
+import ThemeToggle from "../components/ui/ThemeToggle.jsx";
+
+export default function ForgotPassword() {
+  const navigate = useNavigate();
+  const [step, setStep] = useState("email"); // "email" | "reset"
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [sendFailed, setSendFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  // Mirrors Register.jsx: `delivered:false` means the mail never left the
+  // server. The code itself only ever reaches the user by email.
+  const deliveryFailed = (data) => data?.delivered === false;
+
+  async function onSubmitEmail(e) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const { data } = await api.post("/auth/password-reset/", { email });
+      setInfo(`If an account exists for ${email}, a 6-digit code is on its way.`);
+      setSendFailed(deliveryFailed(data));
+      setStep("reset");
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't start the reset. Please try again."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onSubmitReset(e) {
+    e.preventDefault();
+    setError("");
+    if (password !== passwordConfirm) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.post("/auth/password-reset/confirm/", {
+        email,
+        code,
+        new_password: password,
+        new_password_confirm: passwordConfirm,
+      });
+      // Password changed → send the user to sign in with a success banner.
+      navigate("/login", { replace: true, state: { reset: true } });
+    } catch (err) {
+      setError(errorMessage(err, "That code is incorrect or has expired."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onResend() {
+    setError("");
+    setInfo("");
+    try {
+      const { data } = await api.post("/auth/password-reset/resend/", { email });
+      setCode("");
+      setInfo("A fresh code is on its way.");
+      setSendFailed(deliveryFailed(data));
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't resend the code."));
+    }
+  }
+
+  return (
+    <div className="relative flex min-h-screen items-center justify-center px-6 py-10">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
+
+      <div className="card w-full max-w-md">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
+            W
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold">
+              {step === "email" ? "Reset your password" : "Choose a new password"}
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {step === "email"
+                ? "We'll email you a verification code."
+                : "Enter the code we emailed you and set a new password."}
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {step === "email" && (
+          <form onSubmit={onSubmitEmail} className="space-y-4">
+            <div>
+              <label className="label" htmlFor="email">Email</label>
+              <input id="email" type="email" required className="input" value={email}
+                onChange={(e) => setEmail(e.target.value)} placeholder="you@org.com" autoComplete="email" />
+            </div>
+            <button type="submit" className="btn-primary w-full" disabled={loading}>
+              {loading ? <Spinner /> : "Send reset code"}
+            </button>
+          </form>
+        )}
+
+        {step === "reset" && (
+          <form onSubmit={onSubmitReset} className="space-y-4">
+            {info && <p className="text-sm text-slate-500 dark:text-slate-400">{info}</p>}
+
+            {sendFailed && (
+              <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                We couldn't deliver that email — the mail server rejected it. Check the
+                address is real and reachable, then try “Resend code”.
+              </div>
+            )}
+
+            <OtpInput value={code} onChange={setCode} />
+
+            <div>
+              <label className="label" htmlFor="new-password">New password</label>
+              <input id="new-password" type="password" required minLength={8} className="input" value={password}
+                onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="new-password" />
+            </div>
+            <div>
+              <label className="label" htmlFor="confirm-password">Confirm new password</label>
+              <input id="confirm-password" type="password" required minLength={8} className="input" value={passwordConfirm}
+                onChange={(e) => setPasswordConfirm(e.target.value)} placeholder="••••••••" autoComplete="new-password" />
+            </div>
+
+            <button type="submit" className="btn-primary w-full" disabled={loading || code.length < 6}>
+              {loading ? <Spinner /> : "Reset password"}
+            </button>
+
+            <div className="flex items-center justify-between text-sm">
+              <button type="button" onClick={() => { setStep("email"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
+                className="text-slate-500 hover:text-brand dark:text-slate-400">
+                &larr; Back
+              </button>
+              <button type="button" onClick={onResend} className="font-medium text-brand hover:underline">
+                Resend code
+              </button>
+            </div>
+          </form>
+        )}
+
+        <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
+          Remembered it?{" "}
+          <Link to="/login" className="font-medium text-brand hover:underline">Sign in</Link>
+        </p>
+      </div>
+    </div>
+  );
+}

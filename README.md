@@ -1,0 +1,181 @@
+# WCPMS — Web-Based Construction Project Management System
+
+A multi-tenant SaaS for managing construction projects across the three parties
+to a build — the **Client (owner)**, the **Contractor**, and the **Consultant**.
+It covers projects & tasks, budgets & expenses, materials & stock, workforce &
+attendance, a bid → contract → project workflow, documents, notifications,
+subscription billing, and a recommendation engine with an optional
+**AI-insights** layer.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Backend | Django 5 · Django REST Framework · drf-spectacular (OpenAPI) |
+| Auth | JWT in HTTP-only cookies (SimpleJWT), email-based login |
+| Database | PostgreSQL |
+| Cache / queue | Redis · Celery (worker + beat) |
+| Payments | Stripe · Chapa |
+| AI insights | OpenAI (optional) |
+| Frontend | React 18 · Vite · Tailwind CSS · TanStack Query |
+
+## Architecture at a glance
+
+- **Multi-tenancy.** A `Tenant` is a subscribing organisation. Almost every
+  table carries a `tenant` FK, and a request-scoped tenant context
+  (`apps/common/tenant_context.py`) drives a manager that auto-filters every
+  query — so data cannot leak across tenants even if a view forgets to scope.
+  System code (migrations, the seed command, the Super Admin) opts out via the
+  single sanctioned escape hatch, `bypass_tenant_scope()`.
+- **Plan-based quotas.** Each tenant has a subscription (`Free`, `Standard`,
+  `Professional`, `Enterprise`) with metered limits on projects, users and
+  storage (`apps/tenants`).
+- **Cross-tenant collaboration.** Bids and projects are the only objects that
+  cross tenant boundaries — a Client's bid is visible to Contractors, and an
+  awarded project is shared with the winning Contractor and the Consultant.
+- **Apps:** `accounts`, `tenants`, `projects`, `budget`, `workforce`,
+  `materials`, `documents`, `notifications`, `bidding`, `payments`, `reports`,
+  `recommendations`, `audit`, plus shared `common`.
+
+## Quick start (Docker)
+
+The fastest path — brings up Postgres, Redis, the API, Celery worker/beat and
+the React dev server.
+
+```bash
+cp backend/.env.example backend/.env          # adjust if needed
+docker compose up --build
+# in another terminal, load demo data:
+docker compose exec api python manage.py seed_demo
+```
+
+| Service | URL |
+|---|---|
+| API | http://localhost:8000/ |
+| Swagger UI | http://localhost:8000/api/docs/ |
+| OpenAPI schema | http://localhost:8000/api/schema/ |
+| Health check | http://localhost:8000/api/health/ |
+| Frontend (SPA) | http://localhost:5173/ |
+
+## Local development (no Docker)
+
+Requires Python 3.11+, Node 18+, and a running PostgreSQL and Redis (or point
+`DATABASE_URL`/`REDIS_URL` at your own).
+
+**Backend**
+
+```bash
+cd backend
+python -m venv .venv && source .venv/Scripts/activate   # Windows
+# source .venv/bin/activate                              # macOS / Linux
+pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
+```
+
+**Frontend**
+
+```bash
+cd frontend
+npm install
+cp .env.example .env        # VITE_API_BASE_URL defaults to the local API
+npm run dev
+```
+
+## Demo data & logins
+
+`seed_demo` creates an idempotent, multi-tenant demo scenario: a Client
+(**Acme Developments**), a Contractor (**BuildRight Contractors**) and a
+Consultant (**QualityFirst Consulting**), each with a user per role, plus a full
+Client portfolio (projects, budgets, materials, workforce) and a worked example
+of the bid → award → shared-project flow.
+
+```bash
+python manage.py seed_demo            # create/update demo data (safe to re-run)
+python manage.py seed_demo --flush    # delete demo tenants first, then re-seed
+```
+
+All demo users share the password **`Demo1234!`** (override with `--password`):
+
+| Email | Role | Tenant |
+|---|---|---|
+| `admin@wcpms.local` | Super Admin | — (platform) |
+| `admin@acme.demo` | Client Admin | Acme (Client) |
+| `procurement@acme.demo` | Procurement / Bid Manager | Acme (Client) |
+| `finance@acme.demo` | Finance Controller | Acme (Client) |
+| `viewer@acme.demo` | Client (view-only) | Acme (Client) |
+| `admin@buildright.demo` | Contractor Admin | BuildRight (Contractor) |
+| `pm@buildright.demo` | Contractor PM | BuildRight (Contractor) |
+| `engineer@buildright.demo` | Site Engineer | BuildRight (Contractor) |
+| `lead@qualityfirst.demo` | Consultant | QualityFirst (Consultant) |
+
+## Environment variables
+
+Backend config is read from the environment (12-factor) via `django-environ`;
+see `backend/.env.example` for the full list. Key variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SECRET_KEY` | dev placeholder | Django secret key (**set in production**) |
+| `DEBUG` | `False` | Debug mode |
+| `DATABASE_URL` | local Postgres | DB connection (supports `sqlite:///…` for quick checks) |
+| `REDIS_URL` | local Redis | Cache + Celery broker |
+| `CORS_ALLOWED_ORIGINS` | localhost:5173 | SPA origins allowed to call the API |
+| `STRIPE_SECRET_KEY` / `CHAPA_SECRET_KEY` | empty | Payment providers |
+| `OPENAI_API_KEY` | empty | Enables AI insights (see below); **blank disables it** |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model used for insights |
+| `OPENAI_TIMEOUT_SECONDS` | `12` | Per-request timeout for the OpenAI call |
+
+> **Never commit real secrets.** `.env` is git-ignored; `.env.example` holds
+> placeholders only.
+
+## AI Insights (optional)
+
+The recommendation engine (`GET /api/v1/recommendations/`) ships with rule-based
+heuristics that always work. When `OPENAI_API_KEY` is set, an additional
+**AI-insights** layer (`apps/recommendations/ai.py`) sends an **aggregate,
+PII-free** snapshot of the tenant's portfolio (project counts, budget vs. spend,
+low-stock and idle-workforce counts, plan usage) to OpenAI and surfaces a few
+short, actionable insight cards alongside the rule-based ones.
+
+It is designed to never get in the way:
+
+- **Optional & graceful** — with no key (or if the `openai` package is missing,
+  or the call errors/times out) it returns nothing and the endpoint falls back
+  to rule-based recommendations. The LLM is never on the critical path.
+- **Cached** — results are cached per tenant (Redis) to bound cost and latency.
+- **Privacy-preserving** — only aggregate numbers are sent; no names, emails or
+  document contents leave the system.
+
+Enable it by setting `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in the
+environment / `.env`.
+
+## Verification
+
+A quick local check that needs neither Docker nor Postgres — it points
+`DATABASE_URL` at SQLite and runs the migrations, the seed and the
+recommendation path. With no `OPENAI_API_KEY` set, AI insights return nothing
+and the rule-based recommendations are exercised.
+
+```bash
+cd backend
+export DJANGO_SETTINGS_MODULE=config.settings.dev
+export SECRET_KEY=verify-secret
+export DATABASE_URL="sqlite:///verify.sqlite3"
+
+python -m compileall -q apps config manage.py     # syntax check
+python manage.py check                             # system checks
+python manage.py makemigrations --check --dry-run  # no missing migrations
+python manage.py migrate                           # build the schema
+python manage.py seed_demo --flush                 # seed (prints a summary)
+python manage.py seed_demo                          # re-run -> proves idempotency
+```
+
+PowerShell users set env vars with `$env:NAME = "value"` instead of `export`.
+
+## API documentation
+
+Interactive docs are served by drf-spectacular at **`/api/docs/`** (Swagger UI),
+with the raw OpenAPI 3 schema at **`/api/schema/`**.

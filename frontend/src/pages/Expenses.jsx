@@ -1,0 +1,217 @@
+import { useState } from "react";
+import { useProjects } from "../api/projects.js";
+import { useExpenses, useCreateExpense, useBudgetPlans } from "../api/budget.js";
+import { errorMessage } from "../lib/apiClient.js";
+import { formatCurrency, formatDate } from "../utils/format.js";
+import EmptyState from "../components/ui/EmptyState.jsx";
+import Spinner from "../components/ui/Spinner.jsx";
+
+const today = () => new Date().toISOString().slice(0, 10);
+const EMPTY = { project: "", category: "", amount: "", expense_date: today(), description: "", receipt: null };
+
+function BudgetSummary({ plan }) {
+  const pct = plan.total_amount > 0
+    ? Math.min(100, Math.round((Number(plan.total_spent) / Number(plan.total_amount)) * 100))
+    : 0;
+  const overish = pct >= (plan.alert_threshold_percent ?? 90);
+  return (
+    <div className="card">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="font-semibold">Budget summary</h3>
+        <span className={`text-sm font-medium ${overish ? "text-status-atrisk" : "text-status-healthy"}`}>{pct}% used</span>
+      </div>
+      <div className="grid grid-cols-3 gap-4">
+        {[["Planned", plan.total_amount], ["Spent", plan.total_spent], ["Remaining", plan.total_remaining]].map(([l, v]) => (
+          <div key={l}>
+            <div className="text-xs text-slate-400">{l}</div>
+            <div className="text-lg font-semibold">{formatCurrency(v)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 h-2 rounded-full bg-slate-100 dark:bg-slate-700">
+        <div className={`h-full rounded-full ${overish ? "bg-status-atrisk" : "bg-brand"}`} style={{ width: `${pct}%` }} />
+      </div>
+      {(plan.categories || []).length > 0 && (
+        <div className="mt-4 space-y-2">
+          {plan.categories.map((c) => {
+            const cpct = Number(c.planned_amount) > 0
+              ? Math.min(100, Math.round((Number(c.actual_spent) / Number(c.planned_amount)) * 100)) : 0;
+            return (
+              <div key={c.id}>
+                <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>{c.name}</span>
+                  <span>{formatCurrency(c.actual_spent)} / {formatCurrency(c.planned_amount)}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-700">
+                  <div className={`h-full rounded-full ${cpct >= 100 ? "bg-status-blocked" : "bg-brand"}`} style={{ width: `${cpct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Expenses() {
+  const { data: projects } = useProjects();
+  const [form, setForm] = useState(EMPTY);
+  const { data: expenses, isLoading } = useExpenses(form.project ? { project: form.project } : {});
+  const { data: plansData } = useBudgetPlans(form.project ? { project: form.project } : {});
+  const createExpense = useCreateExpense();
+  const [error, setError] = useState("");
+  const [confirmOver, setConfirmOver] = useState(false);
+
+  const plan = (plansData?.results || [])[0] || null;
+  const categories = plan?.categories || [];
+
+  const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const onProjectChange = (e) => setForm((f) => ({ ...f, project: e.target.value, category: "" }));
+  const onReceiptChange = (e) => setForm((f) => ({ ...f, receipt: e.target.files?.[0] || null }));
+
+  async function submit(force = false) {
+    setError("");
+    try {
+      const hasReceipt = form.receipt instanceof File;
+      let payload;
+      if (hasReceipt) {
+        payload = new FormData();
+        payload.append("project", Number(form.project));
+        payload.append("amount", form.amount);
+        payload.append("expense_date", form.expense_date);
+        payload.append("description", form.description || "");
+        if (form.category) payload.append("category", form.category);
+        payload.append("receipt", form.receipt);
+        if (force) payload.append("force", "true");
+      } else {
+        payload = {
+          project: Number(form.project),
+          amount: form.amount,
+          expense_date: form.expense_date,
+          description: form.description,
+          category: form.category || null,
+          force,
+        };
+      }
+      await createExpense.mutateAsync(payload);
+      setForm((f) => ({ ...EMPTY, project: f.project }));
+      setConfirmOver(false);
+    } catch (err) {
+      const code = err?.response?.data?.error?.error_code;
+      if (code === "business_rule_error" && !force) {
+        setConfirmOver(true);
+      }
+      setError(errorMessage(err, "Could not record expense."));
+    }
+  }
+
+  const onSubmit = (e) => { e.preventDefault(); submit(false); };
+
+  const projectList = projects?.results || [];
+  const valid = form.project && form.amount && form.expense_date;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold">Expenses</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Record and review project expenditure.</p>
+      </div>
+
+      {form.project && plan && <BudgetSummary plan={plan} />}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Record form */}
+        <div className="card lg:col-span-1">
+          <h3 className="mb-3 font-semibold">Record expense</h3>
+          {error && <div className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{error}</div>}
+          <form onSubmit={onSubmit} className="space-y-3">
+            <div>
+              <label className="label">Project *</label>
+              <select className="input" required value={form.project} onChange={onProjectChange}>
+                <option value="">Select a project…</option>
+                {projectList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Category</label>
+              <select className="input" value={form.category} onChange={update("category")} disabled={!categories.length}>
+                <option value="">{categories.length ? "Uncategorised" : "No budget plan / categories"}</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Amount (ETB) *</label>
+              <input className="input" type="number" min="0" step="0.01" required value={form.amount} onChange={update("amount")} />
+            </div>
+            <div>
+              <label className="label">Date *</label>
+              <input className="input" type="date" required value={form.expense_date} onChange={update("expense_date")} />
+            </div>
+            <div>
+              <label className="label">Description</label>
+              <input className="input" value={form.description} onChange={update("description")} />
+            </div>
+            <div>
+              <label className="label">Receipt (optional, ≤ 10 MB)</label>
+              <input className="input py-1.5" type="file" accept="image/*,application/pdf" onChange={onReceiptChange} />
+            </div>
+
+            {confirmOver ? (
+              <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                <p>This expense exceeds the remaining budget. Record it anyway?</p>
+                <div className="flex gap-2">
+                  <button type="button" className="btn-primary flex-1" onClick={() => submit(true)} disabled={createExpense.isPending}>
+                    {createExpense.isPending ? <Spinner /> : "Record anyway"}
+                  </button>
+                  <button type="button" className="btn-ghost flex-1" onClick={() => setConfirmOver(false)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <button type="submit" className="btn-primary w-full" disabled={!valid || createExpense.isPending}>
+                {createExpense.isPending ? <Spinner /> : "Record expense"}
+              </button>
+            )}
+          </form>
+        </div>
+
+        {/* List */}
+        <div className="card lg:col-span-2 overflow-x-auto">
+          <h3 className="mb-3 font-semibold">{form.project ? "Project expenses" : "All recent expenses"}</h3>
+          {isLoading ? (
+            <div className="flex h-32 items-center justify-center text-brand"><Spinner /></div>
+          ) : (expenses?.results || []).length === 0 ? (
+            <EmptyState title="No expenses" message="Recorded expenses will appear here." />
+          ) : (
+            <table className="min-w-full text-sm">
+              <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
+                <tr>
+                  <th className="px-3 py-2">Date</th>
+                  <th className="px-3 py-2">Category</th>
+                  <th className="px-3 py-2">Description</th>
+                  <th className="px-3 py-2">Receipt</th>
+                  <th className="px-3 py-2 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenses.results.map((e) => (
+                  <tr key={e.id} className="border-b border-slate-50 dark:border-slate-700/50">
+                    <td className="px-3 py-2 text-slate-500">{formatDate(e.expense_date)}</td>
+                    <td className="px-3 py-2">{e.category_name || "—"}</td>
+                    <td className="px-3 py-2">{e.description || "—"}</td>
+                    <td className="px-3 py-2">
+                      {e.receipt ? (
+                        <a href={e.receipt} target="_blank" rel="noreferrer" className="text-brand hover:underline">View</a>
+                      ) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right font-medium">{formatCurrency(e.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

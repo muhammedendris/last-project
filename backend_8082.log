@@ -1,0 +1,233 @@
+[2026-09-17 12:20:26,528] WARNING rest_framework.fields:992 max_value in DecimalField should be Decimal type.
+[2026-09-17 12:20:26,528] WARNING rest_framework.fields:994 min_value in DecimalField should be Decimal type.
+[2026-09-17 12:20:26,561] WARNING rest_framework.fields:994 min_value in DecimalField should be Decimal type.
+[17/Sep/2026 12:20:28] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:20:28] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:20:28] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:20:28] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:20:37] "GET /api/health/ HTTP/1.1" 200 55
+[17/Sep/2026 12:20:38] "POST /api/v1/auth/login/ HTTP/1.1" 200 666
+[17/Sep/2026 12:20:38] "GET /api/v1/consultants/ HTTP/1.1" 200 377
+[17/Sep/2026 12:20:55] "GET /api/v1/projects/?page_size=100 HTTP/1.1" 200 3905
+[17/Sep/2026 12:21:42] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 654
+[17/Sep/2026 12:21:42] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 400 132
+[17/Sep/2026 12:21:42] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 400 131
+[17/Sep/2026 12:21:42] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 400 94
+[17/Sep/2026 12:21:42] "POST /api/v1/projects/2/assign-consultant/ HTTP/1.1" 200 644
+[17/Sep/2026 12:23:04] "POST /api/v1/auth/login/ HTTP/1.1" 200 695
+[17/Sep/2026 12:23:05] "POST /api/v1/auth/login/ HTTP/1.1" 200 699
+[17/Sep/2026 12:23:06] "POST /api/v1/auth/login/ HTTP/1.1" 200 682
+[17/Sep/2026 12:23:07] "POST /api/v1/auth/login/ HTTP/1.1" 200 708
+[17/Sep/2026 12:23:07] "GET /api/v1/projects/?page_size=100 HTTP/1.1" 200 2111
+[17/Sep/2026 12:23:07] "GET /api/v1/projects/4/ HTTP/1.1" 404 86
+[17/Sep/2026 12:23:07] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 403 114
+[17/Sep/2026 12:23:07] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 403 114
+[17/Sep/2026 12:23:07] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 403 111
+[17/Sep/2026 12:23:08] "GET /api/v1/consultants/ HTTP/1.1" 403 114
+[17/Sep/2026 12:23:08] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 200 622
+[17/Sep/2026 12:24:24] "GET /api/v1/projects/1/ HTTP/1.1" 200 654
+[17/Sep/2026 12:24:25] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 654
+[17/Sep/2026 12:24:25] "PATCH /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 654
+[17/Sep/2026 12:24:25] "POST /api/v1/projects/4/assign-consultant/ HTTP/1.1" 200 604
+[17/Sep/2026 12:24:25] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 400 125
+[17/Sep/2026 12:24:25] "GET /api/v1/projects/4/ HTTP/1.1" 404 86
+[17/Sep/2026 12:24:25] "GET /api/v1/consultants/?search=quality HTTP/1.1" 200 245
+[17/Sep/2026 12:25:45] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:25:45] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:25:45] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:25:45] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:26:19] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:26:19] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:26:19] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:26:20] "OPTIONS /api/v1/auth/login/ HTTP/1.1" 200 0
+[17/Sep/2026 12:26:21] "POST /api/v1/auth/login/ HTTP/1.1" 200 666
+[17/Sep/2026 12:26:22] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:26:22] "GET /api/v1/reports/dashboard/ HTTP/1.1" 200 331
+[17/Sep/2026 12:26:23] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:26:23] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:26:23] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:26:23] "GET /api/v1/projects/1/ HTTP/1.1" 200 654
+[17/Sep/2026 12:26:23] "GET /api/v1/consultants/?page_size=100 HTTP/1.1" 200 378
+[17/Sep/2026 12:26:23] "GET /api/v1/budget/expenses/?project=1 HTTP/1.1" 200 1403
+[2026-09-17 12:26:24,306] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[2026-09-17 12:26:28,819] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[2026-09-17 12:26:35,083] WARNING wcpms:131 AI insight generation failed (gemini); using rule-based only.
+Traceback (most recent call last):
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 127, in generate_ai_insights
+    payload = _call_gemini(context, api_key, model)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 176, in _call_gemini
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 215, in urlopen
+    return opener.open(url, data, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 521, in open
+    response = meth(req, response)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 630, in http_response
+    response = self.parent.error(
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 559, in error
+    return self._call_chain(*args)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 492, in _call_chain
+    result = func(*args)
+             ^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 639, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 503: Service Unavailable
+[17/Sep/2026 12:26:35,641] - Broken pipe from ('127.0.0.1', 50637)
+[17/Sep/2026 12:27:02] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:27:02] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:27:02] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:27:03] "OPTIONS /api/v1/auth/login/ HTTP/1.1" 200 0
+[17/Sep/2026 12:27:04] "POST /api/v1/auth/login/ HTTP/1.1" 200 666
+[17/Sep/2026 12:27:05] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:27:05] "GET /api/v1/reports/dashboard/ HTTP/1.1" 200 331
+[17/Sep/2026 12:27:05] "GET /api/v1/recommendations/ HTTP/1.1" 200 3352
+[17/Sep/2026 12:27:06] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:27:06] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:27:06] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:27:06] "GET /api/v1/projects/1/ HTTP/1.1" 200 654
+[17/Sep/2026 12:27:06] "GET /api/v1/consultants/?page_size=100 HTTP/1.1" 200 378
+[17/Sep/2026 12:27:06] "GET /api/v1/budget/expenses/?project=1 HTTP/1.1" 200 1403
+[17/Sep/2026 12:27:10] "OPTIONS /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 0
+[17/Sep/2026 12:27:10] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 636
+[17/Sep/2026 12:27:31] "GET /api/v1/projects/1/ HTTP/1.1" 200 636
+[17/Sep/2026 12:28:52] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:28:52] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:28:52] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:28:53] "OPTIONS /api/v1/auth/login/ HTTP/1.1" 200 0
+[17/Sep/2026 12:28:55] "POST /api/v1/auth/login/ HTTP/1.1" 200 666
+[17/Sep/2026 12:28:55] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:28:55] "GET /api/v1/reports/dashboard/ HTTP/1.1" 200 331
+[17/Sep/2026 12:28:56] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:28:56] "GET /api/v1/auth/me/ HTTP/1.1" 200 334
+[17/Sep/2026 12:28:56] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 12
+[17/Sep/2026 12:28:56] "GET /api/v1/projects/1/ HTTP/1.1" 200 636
+[17/Sep/2026 12:28:56] "GET /api/v1/budget/expenses/?project=1 HTTP/1.1" 200 1403
+[17/Sep/2026 12:28:59] "GET /api/v1/consultants/?page_size=100 HTTP/1.1" 200 378
+[17/Sep/2026 12:29:00] "OPTIONS /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 0
+[17/Sep/2026 12:29:00] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 654
+[17/Sep/2026 12:29:00] "GET /api/v1/projects/1/ HTTP/1.1" 200 654
+[2026-09-17 12:29:01,445] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[17/Sep/2026 12:29:04] "POST /api/v1/projects/1/assign-consultant/ HTTP/1.1" 200 636
+[17/Sep/2026 12:29:04] "GET /api/v1/projects/1/ HTTP/1.1" 200 636
+[17/Sep/2026 12:29:07] "GET /api/v1/projects/1/ HTTP/1.1" 200 636
+[2026-09-17 12:29:07,726] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[2026-09-17 12:29:13,834] WARNING wcpms:131 AI insight generation failed (gemini); using rule-based only.
+Traceback (most recent call last):
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 127, in generate_ai_insights
+    payload = _call_gemini(context, api_key, model)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 176, in _call_gemini
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 215, in urlopen
+    return opener.open(url, data, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 521, in open
+    response = meth(req, response)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 630, in http_response
+    response = self.parent.error(
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 559, in error
+    return self._call_chain(*args)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 492, in _call_chain
+    result = func(*args)
+             ^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 639, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 503: Service Unavailable
+[17/Sep/2026 12:29:13,867] - Broken pipe from ('127.0.0.1', 50741)
+[17/Sep/2026 12:32:33] "OPTIONS /api/v1/auth/login/ HTTP/1.1" 200 0
+[17/Sep/2026 12:32:34] "POST /api/v1/auth/login/ HTTP/1.1" 200 695
+[17/Sep/2026 12:32:34] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 13
+[17/Sep/2026 12:32:34] "GET /api/v1/reports/dashboard/ HTTP/1.1" 200 248
+[2026-09-17 12:32:41,668] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[17/Sep/2026 12:32:45] "GET /api/v1/tenant/users/ HTTP/1.1" 200 802
+[17/Sep/2026 12:32:45] "GET /api/v1/projects/ HTTP/1.1" 200 1455
+[17/Sep/2026 12:32:46] "GET /api/v1/budget/expenses/ HTTP/1.1" 200 90
+[17/Sep/2026 12:32:46] "GET /api/v1/budget/plans/ HTTP/1.1" 200 90
+[2026-09-17 12:32:47,072] INFO wcpms:181 Gemini returned 503; retrying once for AI insights.
+[17/Sep/2026 12:32:49] "GET /api/v1/bidding/ HTTP/1.1" 200 644
+[2026-09-17 12:32:50,468] WARNING wcpms:131 AI insight generation failed (gemini); using rule-based only.
+Traceback (most recent call last):
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 127, in generate_ai_insights
+    payload = _call_gemini(context, api_key, model)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\Desktop\sss\backend\apps\recommendations\ai.py", line 176, in _call_gemini
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 215, in urlopen
+    return opener.open(url, data, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 521, in open
+    response = meth(req, response)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 630, in http_response
+    response = self.parent.error(
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 559, in error
+    return self._call_chain(*args)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 492, in _call_chain
+    result = func(*args)
+             ^^^^^^^^^^^
+  File "C:\Users\Hp\AppData\Local\Programs\Python\Python312\Lib\urllib\request.py", line 639, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 503: Service Unavailable
+[17/Sep/2026 12:32:50] "GET /api/v1/recommendations/ HTTP/1.1" 200 275
+[17/Sep/2026 12:32:50] "GET /api/v1/payments/certificates/ HTTP/1.1" 200 3701
+[17/Sep/2026 12:32:52] "GET /api/v1/workforce/workers/ HTTP/1.1" 200 90
+[17/Sep/2026 12:32:54] "GET /api/v1/materials/ HTTP/1.1" 200 90
+[17/Sep/2026 12:32:54] "GET /api/v1/materials/movements/ HTTP/1.1" 200 90
+[17/Sep/2026 12:32:55] "GET /api/v1/documents/ HTTP/1.1" 200 90
+[17/Sep/2026 12:32:56] "GET /api/v1/reports/project-progress/ HTTP/1.1" 200 328
+[17/Sep/2026 12:32:58] "GET /api/v1/tenants/usage/ HTTP/1.1" 200 162
+[17/Sep/2026 12:32:58] "GET /api/v1/tenants/subscription/ HTTP/1.1" 200 454
+[17/Sep/2026 12:32:58] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:32:59] "GET /api/v1/tenant/users/assignable-roles/ HTTP/1.1" 200 129
+[17/Sep/2026 12:35:18] "POST /api/v1/auth/login/ HTTP/1.1" 200 659
+[17/Sep/2026 12:35:19] "GET /api/v1/platform/metrics/ HTTP/1.1" 200 657
+[17/Sep/2026 12:35:19] "GET /api/v1/platform/tenants/ HTTP/1.1" 200 4543
+[17/Sep/2026 12:37:17] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:37:17] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:37:17] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:37:19] "OPTIONS /api/v1/auth/login/ HTTP/1.1" 200 0
+[17/Sep/2026 12:37:21] "POST /api/v1/auth/login/ HTTP/1.1" 200 659
+[17/Sep/2026 12:37:21] "GET /api/v1/platform/tenants/?search=&tenant_type=&status= HTTP/1.1" 200 4543
+[17/Sep/2026 12:37:21] "GET /api/v1/platform/metrics/ HTTP/1.1" 200 657
+[17/Sep/2026 12:37:21] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:37:21] "GET /api/v1/platform/activity/?limit=20 HTTP/1.1" 200 5754
+[17/Sep/2026 12:37:22] "GET /api/v1/auth/me/ HTTP/1.1" 200 321
+[17/Sep/2026 12:37:22] "GET /api/v1/auth/me/ HTTP/1.1" 200 321
+[17/Sep/2026 12:37:22] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:37:22] "GET /api/v1/platform/tenants/?search=&tenant_type=&status= HTTP/1.1" 200 4543
+[17/Sep/2026 12:37:22] "GET /api/v1/platform/activity/?limit=20 HTTP/1.1" 200 5754
+[17/Sep/2026 12:37:22] "GET /api/v1/platform/metrics/ HTTP/1.1" 200 657
+[17/Sep/2026 12:40:21] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 13
+[17/Sep/2026 12:40:22] "GET /api/v1/auth/me/ HTTP/1.1" 200 367
+[17/Sep/2026 12:40:22] "GET /api/v1/auth/me/ HTTP/1.1" 200 367
+[17/Sep/2026 12:40:22] "GET /api/v1/notifications/unread-count/ HTTP/1.1" 200 13
+[17/Sep/2026 12:40:22] "GET /api/v1/tenant/users/assignable-roles/ HTTP/1.1" 200 129
+[17/Sep/2026 12:40:22] "GET /api/v1/tenant/users/ HTTP/1.1" 200 802
+[17/Sep/2026 12:40:26] "POST /api/v1/auth/logout/ HTTP/1.1" 205 0
+[17/Sep/2026 12:40:50] "POST /api/v1/auth/login/ HTTP/1.1" 200 659
+[17/Sep/2026 12:40:57] "GET /api/v1/platform/tenants/?search=&tenant_type=&status= HTTP/1.1" 200 4543
+[17/Sep/2026 12:40:57] "GET /api/v1/platform/activity/?limit=20 HTTP/1.1" 200 5754
+[17/Sep/2026 12:40:57] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:40:57] "GET /api/v1/platform/metrics/ HTTP/1.1" 200 657
+[17/Sep/2026 12:41:38] "POST /api/v1/auth/logout/ HTTP/1.1" 205 0
+[17/Sep/2026 12:41:50] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:41:50] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:41:51] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:41:51] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:41:51] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
+[17/Sep/2026 12:42:32] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:42:32] "GET /api/v1/tenants/plans/ HTTP/1.1" 200 920
+[17/Sep/2026 12:42:32] "GET /api/v1/auth/me/ HTTP/1.1" 401 102
+[17/Sep/2026 12:42:32] "POST /api/v1/auth/refresh/ HTTP/1.1" 401 82
