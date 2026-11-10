@@ -9,6 +9,7 @@ from apps.common.viewsets import TenantScopedModelViewSet
 from apps.projects.services import get_visible_project_or_raise
 
 from .models import Attendance, AttendanceStatus, ProjectAssignment, Worker
+from .services import submit_attendance
 from .serializers import (
     AttendanceSerializer,
     BulkAttendanceSerializer,
@@ -73,18 +74,7 @@ class AttendanceViewSet(TenantScopedModelViewSet):
         data = serializer.validated_data
 
         project = get_visible_project_or_raise(request.user, data["project"])
-        tenant_id = request.user.tenant_id
-        results = []
-        for entry in data["entries"]:
-            obj, _created = Attendance.objects.update_or_create(
-                tenant_id=tenant_id,
-                project=project,
-                worker_id=entry["worker"],
-                date=data["date"],
-                defaults={"status": entry["status"]},
-            )
-            results.append(obj)
-        self._audit("create", project)
+        results = submit_attendance(project=project, date=data["date"], entries=data["entries"], user=request.user)
         return Response(AttendanceSerializer(results, many=True).data)
 
     @action(detail=False, methods=["get"], url_path="daily-summary")

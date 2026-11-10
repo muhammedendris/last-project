@@ -7,6 +7,7 @@ developer documentation (SRS §3.8.4).
 """
 from django.conf import settings
 from django.conf.urls.static import static
+from apps.common.files import PrivateMediaView
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import (
@@ -64,5 +65,4 @@ urlpatterns = [
     ),
 ]
 
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+urlpatterns += [path(settings.MEDIA_URL.lstrip("/") + "<path:path>", PrivateMediaView.as_view(), name="private-media")]

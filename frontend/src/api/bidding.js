@@ -46,3 +46,9 @@ export function useAwardBid(bidId) {
     },
   });
 }
+
+export function useScoreProposal() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: async ({ id, score }) => (await api.post(`/bidding/proposals/${id}/score/`, { score })).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["proposals"] }); qc.invalidateQueries({ queryKey: ["bids"] }); } });
+}

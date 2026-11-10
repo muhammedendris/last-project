@@ -5,7 +5,13 @@ from rest_framework import serializers
 from apps.common.enums import TenantType
 
 from .constants import PlanCode, SubscriptionStatus
-from .models import ChapaTransaction, SubscriptionPlan, Tenant, TenantSubscription
+from .models import (
+    ChapaTransaction,
+    ConsultantProfile,
+    SubscriptionPlan,
+    Tenant,
+    TenantSubscription,
+)
 
 
 class SubscriptionPlanSerializer(serializers.ModelSerializer):
@@ -35,19 +41,22 @@ class TenantSerializer(serializers.ModelSerializer):
 
 
 class ConsultantDirectorySerializer(serializers.ModelSerializer):
-    """A Consultant organisation as a Client sees it in the directory.
+    """A public Consultant profile as a Client sees it in the directory."""
 
-    Consultants register independently of the Clients that hire them, so this
-    is the only view a Client gets of an organisation it has no relationship
-    with yet. The field list is therefore deliberately narrow — public contact
-    details only. A prospective client has no business knowing another
-    tenant's plan, billing state or headcount, so unlike
-    :class:`PlatformTenantSerializer` none of that is exposed here.
-    """
+    tenant_id = serializers.IntegerField(source="tenant.id", read_only=True)
+    name = serializers.CharField(source="tenant.name", read_only=True)
+    slug = serializers.CharField(source="tenant.slug", read_only=True)
+    contact_email = serializers.EmailField(source="tenant.contact_email", read_only=True)
+    phone = serializers.CharField(source="tenant.phone", read_only=True)
+    address = serializers.CharField(source="tenant.address", read_only=True)
 
     class Meta:
-        model = Tenant
-        fields = ["id", "name", "slug", "contact_email", "phone", "address"]
+        model = ConsultantProfile
+        fields = [
+            "id", "tenant_id", "name", "slug", "contact_email", "phone", "address",
+            "specialization", "years_of_experience", "license_number", "bio",
+            "average_rating", "created_at", "updated_at",
+        ]
         read_only_fields = fields
 
 

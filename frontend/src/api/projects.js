@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/apiClient.js";
+import { fetchCollection } from "../lib/pagination.js";
 
 export function useProjects(params = {}) {
   return useQuery({
@@ -22,6 +23,18 @@ export function useCreateProject() {
     mutationFn: async (payload) => (await api.post("/projects/", payload)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
   });
+}
+
+export function useUpdateProject(id) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: async (payload) => (await api.patch(`/projects/${id}/`, payload)).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["project", id] }); qc.invalidateQueries({ queryKey: ["projects"] }); } });
+}
+
+export function useUpdateTask(projectId) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: async ({ id, ...payload }) => (await api.patch(`/projects/tasks/${id}/`, payload)).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks", projectId] }) });
 }
 
 export function useProjectTransition(id) {
@@ -57,7 +70,7 @@ export function useTasks(projectId) {
   return useQuery({
     queryKey: ["tasks", projectId],
     queryFn: async () =>
-      (await api.get("/projects/tasks/", { params: { project: projectId } })).data,
+      fetchCollection("/projects/tasks/", { project: projectId }),
     enabled: !!projectId,
   });
 }
@@ -87,7 +100,7 @@ export function useMilestones(projectId) {
   return useQuery({
     queryKey: ["milestones", projectId],
     queryFn: async () =>
-      (await api.get("/projects/milestones/", { params: { project: projectId } })).data,
+      fetchCollection("/projects/milestones/", { project: projectId }),
     enabled: !!projectId,
   });
 }
@@ -114,7 +127,7 @@ export function useProgressUpdates(projectId) {
   return useQuery({
     queryKey: ["progress", projectId],
     queryFn: async () =>
-      (await api.get("/projects/progress/", { params: { project: projectId } })).data,
+      fetchCollection("/projects/progress/", { project: projectId }),
     enabled: !!projectId,
   });
 }

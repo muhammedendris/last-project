@@ -76,7 +76,7 @@ export default function Materials() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="page-header">
         <div>
           <h1 className="text-2xl font-semibold">Materials</h1>
           <p className="text-sm text-slate-500">
@@ -84,7 +84,7 @@ export default function Materials() {
           </p>
         </div>
         {canWrite && (
-          <div className="flex gap-2">
+          <div className="page-actions">
             <button className="btn-ghost" onClick={() => setMoveOpen(true)}>Record movement</button>
             <button className="btn-primary" onClick={() => setMatOpen(true)}>+ New Material</button>
           </div>
@@ -97,7 +97,7 @@ export default function Materials() {
         <EmptyState title="No materials yet"
           message="Add materials to your catalogue and track stock with stock-in / stock-out movements." />
       ) : (
-        <div className="card overflow-x-auto p-0">
+        <div className="card table-scroll p-0">
           <table className="min-w-full text-sm">
             <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
               <tr>
@@ -137,7 +137,7 @@ export default function Materials() {
 
       {/* Recent movements */}
       {(movements?.results || []).length > 0 && (
-        <div className="card overflow-x-auto">
+        <div className="card table-scroll">
           <h3 className="mb-3 font-semibold">Recent movements</h3>
           <table className="min-w-full text-sm">
             <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
@@ -188,7 +188,7 @@ export default function Materials() {
             <label className="label">Unit of measure *</label>
             <input className="input" required placeholder="bag, m³, kg…" value={mat.unit} onChange={setM("unit")} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="form-grid">
             <div>
               <label className="label">Min threshold</label>
               <input className="input" type="number" min="0" step="0.01" value={mat.min_threshold} onChange={setM("min_threshold")} />
@@ -216,7 +216,7 @@ export default function Materials() {
               {materials.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="form-grid">
             <div>
               <label className="label">Type *</label>
               <select className="input" value={move.movement_type} onChange={setV("movement_type")}>
@@ -239,7 +239,7 @@ export default function Materials() {
           {/* Purchase provenance — only on a stock-in. This is the price history
               the engine's preferred-supplier recommendation reads (SRS §6.3). */}
           {move.movement_type === "in" && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="form-grid">
               <div>
                 <label className="label">Supplier</label>
                 <input className="input" placeholder="e.g. Abay Trading"

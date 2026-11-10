@@ -5,6 +5,7 @@ import { errorMessage } from "../lib/apiClient.js";
 import { ROLES } from "../utils/roles.js";
 import Spinner from "../components/ui/Spinner.jsx";
 import ThemeToggle from "../components/ui/ThemeToggle.jsx";
+import Icon from "../components/ui/Icon.jsx";
 
 export default function Login() {
   const { login } = useAuth();
@@ -35,21 +36,20 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="auth-surface flex min-h-screen">
       {/* Left: form card */}
-      <div className="relative flex w-full items-center justify-center px-6 lg:w-1/2">
+      <div className="auth-page relative flex w-full min-w-0 items-center justify-center lg:w-1/2">
+        <Link to="/" className="absolute left-5 top-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">W<span className="text-gold">.</span></span> WCPMS</Link>
         <div className="absolute right-4 top-4">
           <ThemeToggle />
         </div>
 
-        <div className="card w-full max-w-md">
-          <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
-              W
-            </div>
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-card dark:border-slate-700 dark:bg-slate-800 sm:p-9">
+          <div className="mb-8">
+            <div className="eyebrow mb-3">Your construction workspace</div>
             <div>
-              <h1 className="text-xl font-semibold">Welcome to WCPMS</h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400">Sign in to your workspace</p>
+              <h1 className="text-3xl font-semibold tracking-tight">Welcome back</h1>
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Sign in to keep your projects moving forward.</p>
             </div>
           </div>
 
@@ -71,7 +71,7 @@ export default function Login() {
             </div>
           )}
 
-          <form onSubmit={onSubmit} className="space-y-4">
+          <form onSubmit={onSubmit} className="space-y-5">
             <div>
               <label className="label" htmlFor="email">Email</label>
               <input id="email" type="email" required className="input" value={email}
@@ -88,7 +88,7 @@ export default function Login() {
                 onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
             </div>
             <button type="submit" className="btn-primary w-full" disabled={loading}>
-              {loading ? <Spinner /> : "Sign in"}
+              {loading ? <Spinner /> : <>Sign in <Icon name="arrowRight" className="h-4 w-4" /></>}
             </button>
           </form>
 
@@ -102,15 +102,17 @@ export default function Login() {
       </div>
 
       {/* Right: brand panel */}
-      <div className="hidden bg-gradient-to-br from-brand to-brand-800 lg:flex lg:w-1/2 lg:flex-col
-                      lg:items-center lg:justify-center lg:p-12 lg:text-white">
-        <h2 className="max-w-md text-3xl font-bold leading-tight">
-          Build smarter. <span className="text-gold">Deliver faster.</span>
-        </h2>
-        <p className="mt-4 max-w-md text-center text-brand-100/90">
-          Centralised construction project management — bidding, budgets, workforce, materials,
-          and payment certificates, all in one secure multi-tenant platform.
-        </p>
+      <div className="auth-panel hidden lg:flex lg:w-1/2 lg:flex-col lg:justify-end lg:p-14 lg:text-white xl:p-20">
+        <div className="max-w-lg">
+          <div className="mb-5 inline-flex rounded-full border border-white/25 px-3 py-1.5 text-[11px] font-medium tracking-wide text-white">BUILT FOR THE WAY YOU BUILD</div>
+          <h2 className="text-4xl font-semibold leading-tight xl:text-5xl">Every team.<br />Every milestone.<br /><span className="text-gold">One workspace.</span></h2>
+          <p className="mt-6 max-w-md text-base leading-relaxed text-[#c0cde0]">Connect the office and the site. Bring your projects, people and budgets together, from the first bid to final handover.</p>
+          <div className="mt-10 grid grid-cols-3 gap-4 border-t border-white/20 pt-6 text-xs text-white">
+            <span className="flex items-center gap-2"><Icon name="building" className="h-4 w-4 text-gold" /> Clients</span>
+            <span className="flex items-center gap-2"><Icon name="wrench" className="h-4 w-4 text-gold" /> Contractors</span>
+            <span className="flex items-center gap-2"><Icon name="badgeCheck" className="h-4 w-4 text-gold" /> Consultants</span>
+          </div>
+        </div>
       </div>
     </div>
   );

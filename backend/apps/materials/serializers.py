@@ -1,9 +1,16 @@
 from rest_framework import serializers
+from apps.common.serializers import TenantModelSerializer
+from apps.common.validators import validate_non_negative_amount
 
 from .models import Material, MaterialMovement, MovementType
 
 
-class MaterialSerializer(serializers.ModelSerializer):
+class MaterialSerializer(TenantModelSerializer):
+    def validate_min_threshold(self, value):
+        return validate_non_negative_amount(value)
+
+    def validate_unit_price(self, value):
+        return validate_non_negative_amount(value)
     is_below_threshold = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -13,7 +20,7 @@ class MaterialSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "balance", "is_below_threshold", "created_at"]
 
 
-class MaterialMovementSerializer(serializers.ModelSerializer):
+class MaterialMovementSerializer(TenantModelSerializer):
     material_name = serializers.CharField(source="material.name", read_only=True)
     movement_type_display = serializers.CharField(
         source="get_movement_type_display", read_only=True
@@ -33,8 +40,13 @@ class MaterialMovementSerializer(serializers.ModelSerializer):
         history the supplier recommendation is computed from, so reject it at
         the edge rather than silently dropping it.
         """
+        attrs = super().validate(attrs)
+        if attrs.get("quantity", 0) <= 0:
+            raise serializers.ValidationError({"quantity": "Quantity must be greater than zero."})
         movement_type = attrs.get("movement_type", getattr(self.instance, "movement_type", None))
         if movement_type == MovementType.STOCK_OUT:
+            if not attrs.get("project"):
+                raise serializers.ValidationError({"project": "Choose the destination project for stock-out."})
             offending = [f for f in ("supplier", "unit_cost") if attrs.get(f)]
             if offending:
                 raise serializers.ValidationError(

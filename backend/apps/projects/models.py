@@ -101,6 +101,7 @@ class Task(TenantAwareModel):
     planned_start = models.DateField(null=True, blank=True)
     planned_end = models.DateField(null=True, blank=True)
     completion_percent = models.PositiveSmallIntegerField(default=0)
+    workers = models.ManyToManyField("workforce.Worker", blank=True, related_name="tasks")
 
     class Meta(TenantAwareModel.Meta):
         indexes = [models.Index(fields=["tenant", "project", "status"])]

@@ -17,6 +17,10 @@ app.config_from_object("django.conf:settings", namespace="CELERY")
 
 # Auto-discover tasks.py modules in every installed app.
 app.autodiscover_tasks()
+app.conf.beat_schedule = {
+    **(app.conf.beat_schedule or {}),
+    "milestone-reminders": {"task": "apps.notifications.tasks.send_milestone_reminders", "schedule": 3600.0},
+}
 
 
 @app.task(bind=True, ignore_result=True)

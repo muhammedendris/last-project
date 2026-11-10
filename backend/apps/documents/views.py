@@ -1,5 +1,8 @@
 """Document upload/list/download API (FREQ-10)."""
 from rest_framework.parsers import FormParser, MultiPartParser
+from django.db import transaction
+from apps.tenants.models import Tenant
+from apps.tenants.services import check_storage_quota
 
 from apps.common.enums import Role
 from apps.common.permissions import DenyTenantBusinessData, RoleBasedAccessPermission
@@ -32,8 +35,11 @@ class DocumentViewSet(TenantScopedModelViewSet):
         "destroy": {Role.CLIENT_ADMIN, Role.CONTRACTOR_ADMIN},
     }
 
+    @transaction.atomic
     def perform_create(self, serializer):
         upload = serializer.validated_data.get("file")
+        tenant = Tenant.objects.select_for_update().get(pk=self.request.user.tenant_id)
+        check_storage_quota(tenant, upload.size)
         instance = serializer.save(
             tenant_id=self.request.user.tenant_id,
             uploaded_by=self.request.user,
@@ -41,3 +47,12 @@ class DocumentViewSet(TenantScopedModelViewSet):
             content_type=getattr(upload, "content_type", "") or "",
         )
         self._audit("create", instance)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        upload = serializer.validated_data.get("file")
+        if upload:
+            tenant = Tenant.objects.select_for_update().get(pk=self.request.user.tenant_id)
+            check_storage_quota(tenant, upload.size, serializer.instance.size_bytes)
+            serializer.validated_data.update(size_bytes=upload.size, content_type=getattr(upload, "content_type", ""))
+        super().perform_update(serializer)

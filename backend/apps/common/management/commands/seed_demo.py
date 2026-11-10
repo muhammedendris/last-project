@@ -25,6 +25,7 @@ from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -38,7 +39,7 @@ from apps.materials.models import Material, MaterialMovement, MovementType
 from apps.projects.constants import MilestoneStatus, ProjectStatus, TaskStatus
 from apps.projects.models import Milestone, Project, ProgressUpdate, Task
 from apps.tenants.constants import PaymentProvider, PlanCode, SubscriptionStatus
-from apps.tenants.models import SubscriptionPlan, TenantSubscription, Tenant
+from apps.tenants.models import ConsultantProfile, SubscriptionPlan, TenantSubscription, Tenant
 from apps.tenants.services import ensure_plans_seeded
 from apps.workforce.models import Attendance, AttendanceStatus, ProjectAssignment, Worker
 
@@ -106,6 +107,19 @@ class Command(BaseCommand):
             "QualityFirst Consulting", "qualityfirst-consulting", TenantType.CONSULTANT,
             contact_email="info@qualityfirst.demo", phone="+251-11-000-0003",
             plan_code=PlanCode.STANDARD,
+        )
+        ConsultantProfile.objects.update_or_create(
+            tenant=self.consultant,
+            defaults={
+                "specialization": "Structural Engineering & Quality Assurance",
+                "years_of_experience": 14,
+                "license_number": "CONS-ET-2048",
+                "bio": (
+                    "Independent construction supervision, structural review, "
+                    "quality assurance and payment-certificate verification."
+                ),
+                "average_rating": Decimal("4.80"),
+            },
         )
 
     def _tenant(self, name, slug, ttype, *, plan_code, **extra):
@@ -318,12 +332,18 @@ class Command(BaseCommand):
             },
         )
         proposal = BidProposal.all_objects.filter(bid=bid, tenant_id=self.contractor.id).first()
+        # Demonstrate evaluation only after the tender has actually closed.
+        bid.submission_deadline = self.now - timedelta(days=1)
+        bid.save(update_fields=["submission_deadline", "updated_at"])
         award_bid(
             bid=bid, proposal_id=proposal.id,
             contract_value=Decimal("4200000.00"),
             consultant_tenant_id=self.consultant.id,
             signed_date=self.today,
-            user=self.acme_admin,
+            user=self.acme_proc,
+            contract_file=ContentFile(b"Demonstration contract only - not a legal agreement.", name="demo-contract.txt"),
+            project_start_date=self.today,
+            project_end_date=self.today + timedelta(days=300),
         )
 
     # --------------------------------------------------------------- row helpers

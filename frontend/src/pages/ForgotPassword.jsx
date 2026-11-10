@@ -4,6 +4,7 @@ import { api, errorMessage } from "../lib/apiClient.js";
 import Spinner from "../components/ui/Spinner.jsx";
 import OtpInput from "../components/ui/OtpInput.jsx";
 import ThemeToggle from "../components/ui/ThemeToggle.jsx";
+import Icon from "../components/ui/Icon.jsx";
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
@@ -27,8 +28,9 @@ export default function ForgotPassword() {
     setLoading(true);
     try {
       const { data } = await api.post("/auth/password-reset/", { email });
-      setInfo(`If an account exists for ${email}, a 6-digit code is on its way.`);
-      setSendFailed(deliveryFailed(data));
+      const failed = deliveryFailed(data);
+      setInfo(failed ? "" : `If an account exists for ${email}, a 6-digit code is on its way. Check your inbox or spam folder.`);
+      setSendFailed(failed);
       setStep("reset");
     } catch (err) {
       setError(errorMessage(err, "Couldn't start the reset. Please try again."));
@@ -67,22 +69,23 @@ export default function ForgotPassword() {
     try {
       const { data } = await api.post("/auth/password-reset/resend/", { email });
       setCode("");
-      setInfo("A fresh code is on its way.");
-      setSendFailed(deliveryFailed(data));
+      const failed = deliveryFailed(data);
+      setInfo(failed ? "" : "A fresh code is on its way. Check your inbox or spam folder.");
+      setSendFailed(failed);
     } catch (err) {
       setError(errorMessage(err, "Couldn't resend the code."));
     }
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center px-6 py-10">
+    <div className="auth-page relative flex items-center justify-center">
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
 
       <div className="card w-full max-w-md">
         <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
             W
           </div>
           <div>
@@ -121,9 +124,9 @@ export default function ForgotPassword() {
             {info && <p className="text-sm text-slate-500 dark:text-slate-400">{info}</p>}
 
             {sendFailed && (
-              <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                We couldn't deliver that email — the mail server rejected it. Check the
-                address is real and reachable, then try “Resend code”.
+              <div role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                We couldn't send your reset email. Try “Resend code”. If this
+                continues, contact support so we can check the email service.
               </div>
             )}
 
@@ -146,8 +149,8 @@ export default function ForgotPassword() {
 
             <div className="flex items-center justify-between text-sm">
               <button type="button" onClick={() => { setStep("email"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
-                className="text-slate-500 hover:text-brand dark:text-slate-400">
-                &larr; Back
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-brand dark:text-slate-400">
+                <Icon name="arrowLeft" className="h-4 w-4 shrink-0" /> Back
               </button>
               <button type="button" onClick={onResend} className="font-medium text-brand hover:underline">
                 Resend code

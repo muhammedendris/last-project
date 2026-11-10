@@ -14,13 +14,21 @@ from .platform_views import (
     PlatformMetricsView,
     PlatformSubscriptionViewSet,
     PlatformTenantViewSet,
+    PlatformUserViewSet,
+    PlatformPlanViewSet,
+    PlatformAuditViewSet,
+    PlatformSystemView,
 )
 
 router = DefaultRouter()
 router.register("tenants", PlatformTenantViewSet, basename="platform-tenant")
 router.register("subscriptions", PlatformSubscriptionViewSet, basename="platform-subscription")
+router.register("users", PlatformUserViewSet, basename="platform-user")
+router.register("plans", PlatformPlanViewSet, basename="platform-plan")
+router.register("audit", PlatformAuditViewSet, basename="platform-audit")
 
 urlpatterns = [
     path("metrics/", PlatformMetricsView.as_view(), name="platform-metrics"),
     path("activity/", PlatformActivityView.as_view(), name="platform-activity"),
+    path("system/", PlatformSystemView.as_view(), name="platform-system"),
 ] + router.urls

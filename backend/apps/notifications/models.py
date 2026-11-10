@@ -28,10 +28,22 @@ class Notification(TenantAwareModel):
     link = models.CharField(max_length=255, blank=True)
     is_read = models.BooleanField(default=False)
     read_at = models.DateTimeField(null=True, blank=True)
+    event_key = models.CharField(max_length=180, null=True, blank=True)
 
     class Meta(TenantAwareModel.Meta):
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["tenant", "recipient", "is_read"])]
+        constraints = [models.UniqueConstraint(fields=["tenant", "event_key"], name="unique_tenant_notification_event")]
 
     def __str__(self):
         return self.title
+
+
+class NotificationRead(TenantAwareModel):
+    """A broadcast is dismissed independently by each recipient (FREQ-13)."""
+    notification = models.ForeignKey(Notification, on_delete=models.CASCADE, related_name="read_receipts")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(TenantAwareModel.Meta):
+        constraints = [models.UniqueConstraint(fields=["notification", "user"], name="unique_notification_reader")]

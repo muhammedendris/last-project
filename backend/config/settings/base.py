@@ -172,7 +172,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "apps.common.pagination.DefaultPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_FILTER_BACKENDS": (
-        "django_filters.rest_framework.DjangoFilterBackend",
+        "apps.common.filters.SharedParentFilterBackend",
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
     ),
@@ -304,7 +304,18 @@ FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
 # callback_url. On localhost Chapa cannot reach it, so the SPA's own verify
 # call is what completes the flow in development.
 BACKEND_URL = env("BACKEND_URL", default="http://localhost:8000")
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="no-reply@wcpms.local")
+
+# Email settings are shared so dev, local_run and production all honour .env.
+# Gmail supports implicit SSL on 465; other hosts default to STARTTLS on 587.
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
+EMAIL_HOST = env("EMAIL_HOST", default="smtp.gmail.com" if EMAIL_HOST_USER else "localhost")
+EMAIL_PORT = env.int("EMAIL_PORT", default=465 if EMAIL_HOST == "smtp.gmail.com" else 587)
+EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=EMAIL_PORT == 465)
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=not EMAIL_USE_SSL)
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="") or EMAIL_HOST_USER or "no-reply@wcpms.local"
 
 # ---------------------------------------------------------------------------
 # AI insights (optional LLM layer for the recommendation engine — SRS §6.3)

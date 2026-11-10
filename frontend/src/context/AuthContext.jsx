@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api } from "../lib/apiClient.js";
+import { queryClient } from "../lib/queryClient.js";
 
 const AuthContext = createContext(null);
 
@@ -30,6 +31,7 @@ export function AuthProvider({ children }) {
     // Single-step sign-in: the server verifies the password and immediately
     // issues the JWT cookies, returning { user, access }.
     const { data } = await api.post("/auth/login/", { email, password });
+    queryClient.clear();
     setUser(data.user);
     return data.user;
   }, []);
@@ -41,6 +43,7 @@ export function AuthProvider({ children }) {
       // ignore — cookies are cleared server-side regardless
     }
     setUser(null);
+    queryClient.clear();
   }, []);
 
   const value = { user, loading, login, logout, refreshUser, setUser };

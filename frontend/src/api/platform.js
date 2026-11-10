@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/apiClient.js";
+import { fetchCollection } from "../lib/pagination.js";
 
 // Super Admin (global) platform administration. Every endpoint here is gated by
 // IsSuperAdmin on the backend — a tenant user gets a 403, so these hooks are
@@ -42,8 +43,7 @@ export function usePlatformActivity(limit = 25) {
 export function usePlatformPlans() {
   return useQuery({
     queryKey: ["platform", "plans"],
-    queryFn: async () => (await api.get("/tenants/plans/")).data,
-    staleTime: 10 * 60 * 1000, // the catalogue is effectively static
+    queryFn: async () => (await api.get(`${BASE}/plans/`)).data,
   });
 }
 
@@ -53,7 +53,11 @@ function usePlatformMutation(mutationFn) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["platform"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["platform"] });
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.invalidateQueries({ queryKey: ["tenant-usage"] });
+    },
   });
 }
 
@@ -96,4 +100,29 @@ export function useTenantUsageById(id) {
     queryKey: ["platform", "tenant-usage", id],
     queryFn: async () => (await api.get(`${BASE}/tenants/${id}/usage/`)).data,
   });
+}
+
+export function usePlatformUsers(params = {}) {
+  return useQuery({ queryKey: ["platform", "users", params], queryFn: async () => (await api.get(`${BASE}/users/`, { params })).data });
+}
+
+export function useSavePlatformUser() {
+  return usePlatformMutation(async ({ id, ...payload }) =>
+    (await (id ? api.patch(`${BASE}/users/${id}/`, payload) : api.post(`${BASE}/users/`, payload))).data);
+}
+
+export function useUpdatePlatformPlan() {
+  return usePlatformMutation(async ({ id, ...payload }) => (await api.patch(`${BASE}/plans/${id}/`, payload)).data);
+}
+
+export function usePlatformTenantOptions() {
+  return useQuery({ queryKey: ["platform", "tenant-options"], queryFn: async () => (await fetchCollection(`${BASE}/tenants/`, { ordering: "name" })).results });
+}
+
+export function usePlatformAudit(params = {}) {
+  return useQuery({ queryKey: ["platform", "audit", params], queryFn: async () => (await api.get(`${BASE}/audit/`, { params })).data });
+}
+
+export function usePlatformSystem() {
+  return useQuery({ queryKey: ["platform", "system"], queryFn: async () => (await api.get(`${BASE}/system/`)).data, refetchInterval: 60_000 });
 }

@@ -15,7 +15,7 @@ guards the project budget, posts a real ``Expense`` and writes a
 ``Disbursement`` ledger row. Before it existed, "record the payment" was a bare
 status flip and the budget never saw a birr of it.
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.conf import settings
 from django.db import transaction
@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from apps.audit.services import record_audit
 from apps.common.enums import Role
-from apps.common.exceptions import BusinessRuleError, TenantIsolationError
+from apps.common.exceptions import BusinessRuleError, BudgetConfirmationRequired, TenantIsolationError
 from apps.common.tenant_context import bypass_tenant_scope
 from apps.notifications.services import notify
 from apps.projects.services import assert_project_visible, visible_projects_for
@@ -84,6 +84,25 @@ def _require_project_owner(user, project, message):
         raise TenantIsolationError(detail=message)
 
 
+def measured_items(items):
+    if not items:
+        raise BusinessRuleError(detail="Include the measured work items for this certificate.")
+    result = []
+    try:
+        for item in items:
+            quantity, rate = Decimal(str(item["quantity"])), Decimal(str(item["rate"]))
+            if not quantity.is_finite() or not rate.is_finite() or quantity <= 0 or rate < 0:
+                raise ValueError()
+            amount = (quantity * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if not str(item.get("description", "")).strip() or not str(item.get("unit", "")).strip():
+                raise ValueError()
+            result.append({"description": item["description"], "unit": item["unit"],
+                           "quantity": str(quantity), "rate": str(rate), "amount": str(amount)})
+    except (KeyError, InvalidOperation, ValueError, TypeError):
+        raise BusinessRuleError(detail="Each measured item needs a description, unit, positive quantity and non-negative rate.")
+    return result, sum((Decimal(item["amount"]) for item in result), Decimal("0.00"))
+
+
 
 @transaction.atomic
 def raise_certificate(*, project, user, claimed_amount, period_description="", work_items=None):
@@ -92,9 +111,17 @@ def raise_certificate(*, project, user, claimed_amount, period_description="", w
                   "Only a Site Engineer may raise a payment certificate.")
     assert_project_visible(user, project)
 
+    if project.status != "in_progress":
+        raise BusinessRuleError(detail="Payment certificates can only be raised for active projects.")
+    if project.contractor_tenant_id != user.tenant_id or not project.consultant_tenant_id:
+        raise TenantIsolationError(detail="Only the appointed contractor may claim, and a consultant must be assigned.")
+    work_items, total = measured_items(work_items)
+
     claimed_amount = Decimal(str(claimed_amount))
     if claimed_amount <= 0:
         raise BusinessRuleError(detail="Claimed amount must be greater than zero.")
+    if claimed_amount != total:
+        raise BusinessRuleError(detail="The claimed amount must equal the total of the measured work items.")
 
     certificate = PaymentCertificate.objects.create(
         tenant_id=user.tenant_id,
@@ -119,11 +146,16 @@ def raise_certificate(*, project, user, claimed_amount, period_description="", w
 
 
 @transaction.atomic
-def verify_certificate(*, certificate, user, approve, notes="", approved_amount=None):
+def verify_certificate(*, certificate, user, approve, notes="", approved_amount=None, approved_quantities=None):
     """Consultant verifies: approve (→ Pending Payment) or reject (→ Revision)."""
     _require_role(user, Role.CONSULTANT,
                   "Only the assigned Consultant may verify a payment certificate.")
+    certificate = PaymentCertificate.all_objects.select_for_update().get(pk=certificate.pk)
     assert_project_visible(user, certificate.project)
+    if certificate.project.consultant_tenant_id != user.tenant_id:
+        raise TenantIsolationError(detail="Only the appointed consultant may verify this certificate.")
+    if not approve and not notes.strip():
+        raise BusinessRuleError(detail="Explain why the certificate needs revision.")
 
     target = (CertificateStatus.PENDING_PAYMENT if approve
               else CertificateStatus.REVISION_REQUIRED)
@@ -134,6 +166,27 @@ def verify_certificate(*, certificate, user, approve, notes="", approved_amount=
     certificate.verified_at = timezone.now()
 
     if approve:
+        if approved_quantities is not None:
+            if len(approved_quantities) != len(certificate.work_items) or not certificate.work_items:
+                raise BusinessRuleError(detail="Provide one approved quantity for every claimed item.")
+            approved_items = []
+            for item, quantity in zip(certificate.work_items, approved_quantities):
+                quantity = Decimal(str(quantity))
+                if quantity < 0 or quantity > Decimal(item["quantity"]):
+                    raise BusinessRuleError(detail="Approved quantities cannot exceed the measured quantities.")
+                amount = (quantity * Decimal(item["rate"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                approved_items.append({**item, "quantity": str(quantity), "amount": str(amount)})
+            calculated = sum((Decimal(item["amount"]) for item in approved_items), Decimal("0.00"))
+            if approved_amount is not None and Decimal(str(approved_amount)) != calculated:
+                raise BusinessRuleError(detail="The approved amount must equal the approved work total.")
+            approved_amount = calculated
+            certificate.approved_work_items = approved_items
+        elif certificate.work_items:
+            if approved_amount is not None and Decimal(str(approved_amount)) != certificate.claimed_amount:
+                raise BusinessRuleError(detail="Reduce the approved work quantities to partially approve this certificate.")
+            certificate.approved_work_items = certificate.work_items
+        if approved_amount is not None and Decimal(str(approved_amount)) < certificate.claimed_amount and not notes.strip():
+            raise BusinessRuleError(detail="Explain the reduction when partially approving a certificate.")
         # UC-15 A2: partial approval reduces the approved amount with justification.
         if approved_amount is not None:
             approved_amount = Decimal(str(approved_amount))
@@ -163,7 +216,8 @@ def verify_certificate(*, certificate, user, approve, notes="", approved_amount=
     certificate.save()
     record_audit(request=None, actor=user, tenant_id=user.tenant_id, action=action,
                  entity="PaymentCertificate", entity_id=certificate.pk,
-                 details={"notes": notes, "approved_amount": str(certificate.approved_amount)})
+                 details={"notes": notes, "approved_amount": str(certificate.approved_amount),
+                          "approved_work_items": certificate.approved_work_items})
     return certificate
 
 
@@ -173,6 +227,10 @@ def resubmit_certificate(*, certificate, user, claimed_amount=None, work_items=N
     """Site Engineer resubmits a revised certificate (Revision → Verification)."""
     _require_role(user, Role.SITE_ENGINEER,
                   "Only a Site Engineer may resubmit a payment certificate.")
+    certificate = PaymentCertificate.all_objects.select_for_update().get(pk=certificate.pk)
+    assert_project_visible(user, certificate.project)
+    if certificate.tenant_id != user.tenant_id or certificate.project.contractor_tenant_id != user.tenant_id:
+        raise TenantIsolationError(detail="You may only resubmit your organisation's certificate.")
     certificate.assert_can_transition(CertificateStatus.PENDING_VERIFICATION)
 
     if claimed_amount is not None:
@@ -181,12 +239,21 @@ def resubmit_certificate(*, certificate, user, claimed_amount=None, work_items=N
         certificate.work_items = work_items
     if period_description is not None:
         certificate.period_description = period_description
+    items, total = measured_items(certificate.work_items)
+    if certificate.claimed_amount <= 0 or certificate.claimed_amount != total:
+        raise BusinessRuleError(detail="The revised claimed amount must match the measured work total.")
+    certificate.work_items = items
+    certificate.approved_amount = None
+    certificate.approved_work_items = []
+    certificate.verified_by = None
+    certificate.verified_at = None
+    certificate.consultant_notes = ""
     certificate.status = CertificateStatus.PENDING_VERIFICATION
     certificate.save()
 
     record_audit(request=None, actor=user, tenant_id=user.tenant_id, action="submit",
                  entity="PaymentCertificate", entity_id=certificate.pk,
-                 details={"resubmitted": True})
+                 details={"resubmitted": True, "claimed_amount": str(certificate.claimed_amount), "work_items": items})
     if certificate.project.consultant_tenant_id:
         notify(tenant_id=certificate.project.consultant_tenant_id,
                title="Revised certificate to verify",
@@ -220,11 +287,12 @@ def _settle(*, project, payee_tenant_id, payee_kind, amount, user, method,
     if amount <= 0:
         raise BusinessRuleError(detail="Payment amount must be greater than zero.")
 
-    plan = getattr(project, "budget_plan", None)
+    from apps.budget.models import BudgetPlan
+    plan = BudgetPlan.objects.select_for_update().filter(project=project).first()
     if plan is not None and not force:
         remaining = plan.total_remaining
         if amount > remaining:
-            raise BusinessRuleError(
+            raise BudgetConfirmationRequired(
                 detail=(
                     f"This payment ({amount}) exceeds the remaining budget for "
                     f"'{project.name}' ({remaining}). Confirm to record it anyway."
@@ -274,7 +342,7 @@ def _settle(*, project, payee_tenant_id, payee_kind, amount, user, method,
     notify(tenant_id=payee_tenant_id, title="Payment disbursed",
            message=f"{disbursement.disbursement_number}: {amount} paid for "
                    f"'{project.name}' ({label} {claim_ref}).",
-           level="info", link=f"/payments/{disbursement.pk}")
+           level="info", link=f"/payments/{certificate.pk}" if certificate is not None else "/payments")
     return disbursement
 
 
@@ -290,6 +358,7 @@ def record_payment(*, certificate, user, notes="", method=PaymentMethod.BANK_TRA
     """
     _require_role(user, Role.FINANCE_CONTROLLER,
                   "Only the Client Finance Controller may record a payment.")
+    certificate = PaymentCertificate.all_objects.select_for_update().get(pk=certificate.pk)
     assert_project_visible(user, certificate.project)
     _require_project_owner(user, certificate.project,
                            "Only the Client that owns this project may pay against it.")

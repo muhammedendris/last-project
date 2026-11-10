@@ -48,6 +48,10 @@ class BidSerializer(serializers.ModelSerializer):
         return attrs
 
     def validate(self, attrs):
+        if self.instance is None:
+            missing = {field: "This attachment is required to publish a bid." for field in ("boq_file", "spec_file") if not attrs.get(field)}
+            if missing:
+                raise serializers.ValidationError(missing)
         return self._validate_files(attrs)
 
 
@@ -83,7 +87,12 @@ class BidProposalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Authentication is required.")
         if not visible_bids_for(user).filter(pk=value.pk).exists():
             raise serializers.ValidationError("This bid is not available to you.")
+        if self.instance and value.pk != self.instance.bid_id:
+            raise serializers.ValidationError("A proposal cannot be moved to another bid.")
         return value
+
+    def validate_proposed_price(self, value):
+        return validate_non_negative_amount(value)
 
     def validate_supporting_doc(self, value):
         if value:
@@ -100,7 +109,20 @@ class AwardSerializer(serializers.Serializer):
     )
     consultant_tenant_id = serializers.IntegerField(required=False, allow_null=True)
     signed_date = serializers.DateField(required=False, allow_null=True)
-    contract_file = serializers.FileField(required=False)
+    contract_file = serializers.FileField()
+    project_start_date = serializers.DateField(required=False)
+    project_end_date = serializers.DateField(required=False)
+
+    def validate_contract_file(self, value):
+        return validate_upload_size(value)
+
+    def validate_contract_value(self, value):
+        return validate_non_negative_amount(value)
+
+    def validate(self, attrs):
+        if attrs.get("project_start_date") and attrs.get("project_end_date") and attrs["project_end_date"] < attrs["project_start_date"]:
+            raise serializers.ValidationError({"project_end_date": "End date must be on or after start date."})
+        return attrs
 
 
 class ContractSerializer(serializers.ModelSerializer):

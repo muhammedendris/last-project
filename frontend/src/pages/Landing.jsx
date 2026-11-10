@@ -2,365 +2,242 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { usePlans } from "../api/billing.js";
 import { useAuth } from "../context/AuthContext.jsx";
-import { formatCurrency } from "../utils/format.js";
 import ThemeToggle from "../components/ui/ThemeToggle.jsx";
 import Icon from "../components/ui/Icon.jsx";
+import { ROLES } from "../utils/roles.js";
+import "./Landing.css";
 
-// Live construction site behind the hero — tower cranes over a building under
-// scaffolding. Hotlinked from Unsplash (loads in the browser); the brand
-// gradient sits on top for legibility, and the underlying colour still shows if
-// the image ever fails to load. Landscape framing on purpose: the hero is wide,
-// so a portrait shot would crop to a narrow centre slice. The dark scaffolded
-// side sits on the left, under the heaviest part of the gradient, which is where
-// the headline goes.
-const HERO_IMAGE =
-  "https://images.unsplash.com/photo-1599707254554-027aeb4deacd?auto=format&fit=crop&w=1920&q=80";
-
+const LINKS = [
+  { href: "#features", label: "The platform" },
+  { href: "#teams", label: "For your team" },
+  { href: "#workflow", label: "How it works" },
+  { href: "#pricing", label: "Pricing" },
+];
 const FEATURES = [
-  { icon: "document", title: "Bidding & contracts", desc: "Post bids, receive competitor-isolated proposals, and award contracts that spin up live projects." },
-  { icon: "wallet", title: "Budgets & expenses", desc: "Plan budgets by category, track actual spend, and get alerts before you go over." },
-  { icon: "users", title: "Workforce & attendance", desc: "Manage your roster, assign crews to projects, and capture daily attendance in seconds." },
-  { icon: "cube", title: "Materials & stock", desc: "Track stock-in / stock-out movements and reorder before you run below threshold." },
-  { icon: "badgeCheck", title: "Payment certificates", desc: "Engineer, consultant and finance approval flow, fully audited end to end." },
-  { icon: "sparkles", title: "AI insights", desc: "Smart, plain-language recommendations on budget health, stock risk and workforce balance." },
+  { icon: "document", title: "From proposal to project", description: "Publish bids, compare proposals and bring the right partners on board. Keep the details together from day one." },
+  { icon: "wallet", title: "A clearer view of your budget", description: "Connect planned budgets with actual expenses. See where money goes and spot pressure before it becomes a problem." },
+  { icon: "users", title: "Your people, in the right place", description: "Organise your workforce, assign crews and record attendance. Keep the office connected to the people on site." },
+  { icon: "cube", title: "Materials that keep you moving", description: "Follow stock movements and low-stock alerts, so your team can plan ahead and keep the next stage moving." },
+  { icon: "badgeCheck", title: "Payments with a clear path", description: "Move payment certificates through engineering, consultant and finance approvals with a record of every decision." },
+  { icon: "sparkles", title: "Insights you can act on", description: "Find useful recommendations on spending, materials and workforce, with your project information in one place." },
 ];
-
-const STEPS = [
-  { n: "1", title: "Create your workspace", desc: "Sign up your organisation as a Client, Contractor or Consultant." },
-  { n: "2", title: "Invite your team", desc: "Add teammates with the right roles — from site engineers to finance controllers." },
-  { n: "3", title: "Run your projects", desc: "Bid, budget, build and bill — all in one secure, multi-tenant platform." },
+const TEAMS = [
+  { id: "client", title: "Clients", icon: "building", caption: "Set the direction", heading: "See the bigger picture. Stay in control.", points: ["Manage bids and appoint the right project partners.", "Follow project progress, budgets and spending.", "Keep your portfolio and approvals in one workspace."] },
+  { id: "contractor", title: "Contractors", icon: "wrench", caption: "Bring the plan to life", heading: "Give your team more room to build.", points: ["Prepare proposals and manage awarded projects.", "Coordinate tasks, crews and materials on site.", "Track delivery and submit work for certification."] },
+  { id: "consultant", title: "Consultants", icon: "badgeCheck", caption: "Keep the work on track", heading: "Review the work. Move it forward.", points: ["Stay connected to the projects you supervise.", "Review measured work and payment certificates.", "Make informed approvals with a shared project record."] },
 ];
-
-const STATS = [
-  { value: "3-in-1", label: "Client · Contractor · Consultant" },
-  { value: "9", label: "Purpose-built roles" },
-  { value: "ETB", label: "Native currency & reporting" },
-  { value: "100%", label: "Audited approval trail" },
-];
-
 const WORKFLOW = [
-  { icon: "megaphone", title: "Bid", desc: "Client posts scope, BOQ & deadline." },
-  { icon: "trophy", title: "Award", desc: "Winning contractor + consultant linked." },
-  { icon: "building", title: "Build", desc: "Tasks, progress & materials tracked live." },
-  { icon: "search", title: "Certify", desc: "Consultant verifies measured work." },
-  { icon: "card", title: "Pay", desc: "Finance releases audited payments." },
+  { title: "Bid", description: "Define the scope and invite the right proposals." },
+  { title: "Award", description: "Choose your contractor and bring your consultant on board." },
+  { title: "Build", description: "Coordinate tasks, people and materials as work progresses." },
+  { title: "Certify", description: "Review completed work through a clear approval process." },
+  { title: "Pay", description: "Approve certificates and keep a record of each payment." },
+];
+const FAQS = [
+  { question: "Can I start with a free plan?", answer: "Yes. Create an organisation to start on the Free plan. You can see the available limits above and choose a paid plan from Billing when your team needs more room." },
+  { question: "Who is WCPMS designed for?", answer: "WCPMS supports construction clients and owners, contractors, and consultants. Each organisation has a workspace, with roles that give team members access to the tools they need." },
+  { question: "Can different organisations work on one project?", answer: "Yes. The bidding and awarded-project workflow connects clients, contractors and consultants, so the right partners can collaborate while each organisation manages its own workspace." },
+  { question: "How do I manage my subscription?", answer: "Open Billing in your workspace to view your current plan, monitor usage and choose a different plan. Paid plan changes are activated after the payment is verified." },
 ];
 
-function Logo({ className = "" }) {
-  return (
-    <div className={`flex items-center gap-2 ${className}`}>
-      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand font-bold text-white">W</div>
-      <span className="text-lg font-semibold">WCPMS</span>
-    </div>
-  );
+function Logo() {
+  return <Link to="/" className="home-logo" aria-label="WCPMS home"><span className="home-logo-mark">w.</span><span>WCPMS</span></Link>;
 }
-
-// Fade/slide element into view on scroll (falls back to visible if unsupported).
-function Reveal({ children, className = "", delay = 0 }) {
-  const ref = useRef(null);
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setShown(true);
-      return;
-    }
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setShown(true);
-          io.disconnect();
-        }
-      },
-      { threshold: 0.12 }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  return (
-    <div
-      ref={ref}
-      style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-700 ease-out ${
-        shown ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
-      } ${className}`}
-    >
-      {children}
-    </div>
-  );
+function Eyebrow({ children }) {
+  return <span className="home-eyebrow"><span className="home-eyebrow-dot" aria-hidden="true" />{children}</span>;
+}
+function storageLabel(megabytes) {
+  if (megabytes == null) return "Unlimited storage";
+  return megabytes >= 1024 ? `${Number((megabytes / 1024).toFixed(1))} GB storage` : `${megabytes} MB storage`;
+}
+function planPrice(plan) {
+  const amount = Number(plan.price_monthly);
+  if (amount === 0) return "Free";
+  return new Intl.NumberFormat("en-ET", { style: "currency", currency: plan.currency || "ETB", maximumFractionDigits: Number.isInteger(amount) ? 0 : 2 }).format(amount);
 }
 
 export default function Landing() {
   const { user } = useAuth();
-  const { data: plans } = usePlans();
-  const planList = Array.isArray(plans) ? plans : [];
+  const { data: plans, isLoading, isError, refetch } = usePlans();
   const [navOpen, setNavOpen] = useState(false);
+  const [activeRole, setActiveRole] = useState("client");
+  const menuButton = useRef(null);
+  const roleButtons = useRef([]);
+  const homePath = user?.role === ROLES.SUPER_ADMIN ? "/platform" : "/dashboard";
+  const startPath = user ? homePath : "/register";
+  const planPath = user ? (user.role === ROLES.SUPER_ADMIN ? "/platform" : "/billing") : "/register";
+  const planList = Array.isArray(plans) ? plans : [];
+
+  useEffect(() => {
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape" && navOpen) {
+        setNavOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    const desktop = window.matchMedia("(min-width: 901px)");
+    const closeOnDesktop = () => { if (desktop.matches) setNavOpen(false); };
+    document.addEventListener("keydown", closeOnEscape);
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      document.removeEventListener("keydown", closeOnEscape);
+      desktop.removeEventListener("change", closeOnDesktop);
+    };
+  }, [navOpen]);
+
+  function moveRole(event, index) {
+    let next;
+    if (event.key === "ArrowRight") next = (index + 1) % TEAMS.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + TEAMS.length) % TEAMS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TEAMS.length - 1;
+    else return;
+    event.preventDefault();
+    setActiveRole(TEAMS[next].id);
+    roleButtons.current[next]?.focus();
+  }
 
   return (
-    <div className="min-h-screen scroll-smooth bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
-      {/* Nav */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/70 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/70">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+    <div className="home-page">
+      <header className="home-header">
+        <div className="home-container home-nav">
           <Logo />
-          <nav className="flex items-center gap-2 sm:gap-4">
-            <a href="#features" className="hidden text-sm font-medium text-slate-600 hover:text-brand sm:block dark:text-slate-300">Features</a>
-            <a href="#workflow" className="hidden text-sm font-medium text-slate-600 hover:text-brand sm:block dark:text-slate-300">Workflow</a>
-            <a href="#pricing" className="hidden text-sm font-medium text-slate-600 hover:text-brand sm:block dark:text-slate-300">Pricing</a>
-            <ThemeToggle />
-            {user ? (
-              // Below `sm` the label would push the row past a 320px viewport, so
-              // the CTA collapses to its icon.
-              <Link to="/dashboard" className="btn-primary px-3 sm:px-4" aria-label="Go to dashboard">
-                <Icon name="dashboard" className="h-4 w-4 sm:hidden" />
-                <span className="hidden sm:inline">Go to dashboard</span>
-              </Link>
-            ) : (
-              <>
-                <Link to="/login" className="btn-ghost hidden sm:inline-flex">Sign in</Link>
-                <Link to="/register" className="btn-primary px-3 sm:px-4">
-                  <span className="sm:hidden">Start</span>
-                  <span className="hidden sm:inline">Get started</span>
-                </Link>
-              </>
-            )}
-            {/* Phone-only disclosure for the links hidden above. */}
-            <button
-              type="button"
-              onClick={() => setNavOpen((v) => !v)}
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 sm:hidden"
-              aria-label={navOpen ? "Close menu" : "Open menu"}
-              aria-expanded={navOpen}
-              aria-controls="landing-mobile-nav"
-            >
-              <Icon name={navOpen ? "close" : "menu"} className="h-5 w-5" />
-            </button>
+          <nav className="home-nav-links" aria-label="Main navigation">
+            {LINKS.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}
           </nav>
-        </div>
-
-        {navOpen && (
-          <div
-            id="landing-mobile-nav"
-            className="border-t border-slate-200/70 px-4 pb-4 pt-2 dark:border-slate-800 sm:hidden"
-          >
-            <a href="#features" onClick={() => setNavOpen(false)} className="block rounded-lg px-2 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Features</a>
-            <a href="#workflow" onClick={() => setNavOpen(false)} className="block rounded-lg px-2 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Workflow</a>
-            <a href="#pricing" onClick={() => setNavOpen(false)} className="block rounded-lg px-2 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Pricing</a>
-            {user ? (
-              <Link to="/dashboard" onClick={() => setNavOpen(false)} className="btn-primary mt-2 w-full">Go to dashboard</Link>
-            ) : (
-              <div className="mt-2 flex flex-col gap-2 border-t border-slate-200/70 pt-3 dark:border-slate-800">
-                <Link to="/login" onClick={() => setNavOpen(false)} className="btn-ghost w-full">Sign in</Link>
-                <Link to="/register" onClick={() => setNavOpen(false)} className="btn-primary w-full">Get started</Link>
-              </div>
-            )}
+          <div className="home-nav-actions">
+            <ThemeToggle className="home-theme-toggle" />
+            {!user && <Link to="/login" className="home-signin">Sign in</Link>}
+            <Link to={startPath} className="home-btn home-btn-primary home-btn-small">{user ? "Open workspace" : "Get started"} <Icon name="arrowRight" className="h-3.5 w-3.5" /></Link>
+            <button ref={menuButton} type="button" className="home-menu-toggle" aria-label={navOpen ? "Close menu" : "Open menu"} aria-expanded={navOpen} aria-controls="home-mobile-menu" onClick={() => setNavOpen((value) => !value)}>
+              <Icon name={navOpen ? "close" : "menu"} />
+            </button>
           </div>
-        )}
+        </div>
+        {navOpen && <nav id="home-mobile-menu" className="home-mobile-menu" aria-label="Mobile navigation">
+          {LINKS.map((link) => <a key={link.href} href={link.href} onClick={() => setNavOpen(false)}>{link.label}</a>)}
+          {!user && <Link to="/login" onClick={() => setNavOpen(false)}>Sign in</Link>}
+          <Link to={startPath} className="home-btn home-btn-primary" onClick={() => setNavOpen(false)}>{user ? "Open workspace" : "Get started"} <Icon name="arrowRight" className="h-4 w-4" /></Link>
+        </nav>}
       </header>
 
-      {/* Hero */}
-      <section className="relative overflow-hidden bg-brand text-white">
-        {/* base backdrop: local modern skyline — always renders, needs no network */}
-        <img
-          src="/hero-bg.svg"
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-        />
-        {/* enhancement: a modern photo when the browser has internet; if it can't
-            load this layer is simply transparent and the skyline above shows through */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: `url(${HERO_IMAGE})` }}
-        />
-        {/* brand tint — lighter than before so the image reads; text stays legible */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-brand-800/85 via-brand-800/60 to-brand-700/35" />
-        {/* soft blobs */}
-        <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-gold/25 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 right-0 h-80 w-80 rounded-full bg-brand-100/15 blur-3xl" />
-
-        <div className="relative mx-auto max-w-6xl px-6 py-24 lg:py-32">
-          <Reveal className="max-w-3xl">
-            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-gold ring-1 ring-white/20">
-              <span className="h-1.5 w-1.5 rounded-full bg-gold" />
-              Construction project management, reimagined
-            </span>
-            <h1 className="mt-5 text-5xl font-bold leading-[1.05] tracking-tight [text-shadow:0_2px_18px_rgba(0,0,0,0.45)] sm:text-6xl lg:text-7xl">
-              Build smarter.<br /><span className="text-gold">Deliver faster.</span>
-            </h1>
-            <p className="mt-6 max-w-xl text-xl leading-relaxed text-brand-100/95 [text-shadow:0_1px_10px_rgba(0,0,0,0.35)]">
-              WCPMS unifies bidding, budgets, workforce, materials and payment certificates for
-              clients, contractors and consultants — on one secure, multi-tenant platform.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link to={user ? "/dashboard" : "/register"}
-                className="rounded-lg bg-gold px-5 py-3 text-sm font-semibold text-brand-800 shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-gold-600">
-                {user ? "Open dashboard" : "Start for free"}
-              </Link>
-              <a href="#features"
-                className="rounded-lg border border-white/30 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">
-                Explore features
-              </a>
+      <main>
+        <section className="home-hero home-container" aria-labelledby="home-title">
+          <div className="home-hero-copy">
+            <Eyebrow>Good projects start together</Eyebrow>
+            <h1 id="home-title">Big plans.<br /> <em>Better built, together.</em></h1>
+            <p className="home-hero-description">Bring your projects, people and budgets into one shared workspace. Less chasing updates. More moving things forward.</p>
+            <div className="home-hero-actions">
+              <Link to={startPath} className="home-btn home-btn-primary">{user ? "Open your workspace" : "Start your free workspace"} <Icon name="arrowRight" className="h-4 w-4" /></Link>
+              <a href="#workflow" className="home-btn home-btn-secondary">See how it works <Icon name="arrowRight" className="h-4 w-4 rotate-90" /></a>
             </div>
-            <p className="mt-4 text-sm text-brand-100/70">Free plan available · No credit card required</p>
-          </Reveal>
-        </div>
-
-        {/* Stat strip */}
-        <div className="relative border-t border-white/10 bg-black/10">
-          <div className="mx-auto grid max-w-6xl grid-cols-2 gap-6 px-6 py-8 sm:grid-cols-4">
-            {STATS.map((s) => (
-              <div key={s.label} className="text-center">
-                <div className="text-2xl font-bold text-gold sm:text-3xl">{s.value}</div>
-                <div className="mt-1 text-xs text-brand-100/80">{s.label}</div>
-              </div>
-            ))}
+            <p className="home-hero-note">Free plan available · No credit card required</p>
           </div>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section id="features" className="mx-auto max-w-6xl px-6 py-20">
-        <Reveal className="mx-auto max-w-2xl text-center">
-          <h2 className="text-4xl font-bold">Everything your project needs</h2>
-          <p className="mt-3 text-lg text-slate-500 dark:text-slate-400">From the first bid to the final payment certificate.</p>
-        </Reveal>
-        <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f, i) => (
-            <Reveal key={f.title} delay={(i % 3) * 80}>
-              <div className="card h-full border border-transparent transition hover:-translate-y-1 hover:border-brand/20 hover:shadow-lg">
-                <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-brand-50 text-brand dark:bg-slate-700 dark:text-gold"><Icon name={f.icon} className="h-6 w-6" /></div>
-                <h3 className="mt-4 text-lg font-semibold">{f.title}</h3>
-                <p className="mt-1 text-base text-slate-500 dark:text-slate-400">{f.desc}</p>
-              </div>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section className="bg-slate-50 dark:bg-slate-800/40">
-        <div className="mx-auto max-w-6xl px-6 py-20">
-          <Reveal className="mx-auto max-w-2xl text-center">
-            <h2 className="text-4xl font-bold">Up and running in minutes</h2>
-            <p className="mt-3 text-lg text-slate-500 dark:text-slate-400">Three steps from sign-up to your first managed project.</p>
-          </Reveal>
-          <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
-            {STEPS.map((s, i) => (
-              <Reveal key={s.n} delay={i * 100}>
-                <div className="card h-full text-center">
-                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-brand text-lg font-bold text-white">{s.n}</div>
-                  <h3 className="mt-4 text-lg font-semibold">{s.title}</h3>
-                  <p className="mt-1 text-base text-slate-500 dark:text-slate-400">{s.desc}</p>
-                </div>
-              </Reveal>
-            ))}
+          <div className="home-site-visual">
+            <img src="/hero-active-site.jpg" alt="Construction teams working together at an active building site" fetchPriority="high" />
+            <div className="home-photo-label"><span /> BUILT AROUND YOUR REAL WORLD</div>
+            <div className="home-photo-caption">
+              <span><Icon name="building" className="h-6 w-6" /></span>
+              <div><strong>One shared view. From site to office.</strong><p>Your next milestone starts with a connected team.</p></div>
+            </div>
           </div>
-        </div>
-      </section>
+          <div className="home-audience">
+            <p>For the people behind every great build.</p>
+            <div className="home-audience-list">
+              {TEAMS.map((team) => <span key={team.id}><Icon name={team.icon} className="h-[18px] w-[18px]" />{team.title}</span>)}
+            </div>
+          </div>
+        </section>
 
-      {/* Workflow */}
-      <section id="workflow" className="mx-auto max-w-6xl px-6 py-20">
-        <Reveal className="mx-auto max-w-2xl text-center">
-          <h2 className="text-4xl font-bold">One workflow, three parties</h2>
-          <p className="mt-3 text-lg text-slate-500 dark:text-slate-400">
-            Bids and awarded projects are the only things that cross organisations — everything else stays isolated per tenant.
-          </p>
-        </Reveal>
-        <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-          {WORKFLOW.map((w, i) => (
-            <Reveal key={w.title} delay={i * 80}>
-              <div className="relative card h-full text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand dark:bg-slate-700 dark:text-gold"><Icon name={w.icon} className="h-6 w-6" /></div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-brand dark:text-gold">Step {i + 1}</div>
-                <h3 className="mt-1 text-base font-semibold">{w.title}</h3>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{w.desc}</p>
+        <section id="features" className="home-section home-container">
+          <div className="home-section-heading">
+            <div><Eyebrow>A little less complexity</Eyebrow><h2>Your whole project.<br />A lot less paperwork.</h2></div>
+            <p>From the first proposal to the final payment, give every part of your project a place to come together.</p>
+          </div>
+          <div className="home-features">
+            {FEATURES.map((feature, index) => <article className="home-feature" key={feature.title}>
+              <div className="home-feature-top"><Icon name={feature.icon} className="h-6 w-6" /><span className="home-feature-number">0{index + 1}</span></div>
+              <h3>{feature.title}</h3><p>{feature.description}</p>
+            </article>)}
+          </div>
+        </section>
+
+        <section id="teams" className="home-section home-teams">
+          <div className="home-container home-team-layout">
+            <div className="home-team-copy">
+              <Eyebrow>Different roles. Shared direction.</Eyebrow>
+              <h2>A workspace for<br />everyone on the project.</h2>
+              <p>Give every partner the information they need, with a clear role in moving the project forward.</p>
+              <div className="home-role-tabs" role="tablist" aria-label="Choose your construction role">
+                {TEAMS.map((team, index) => <button ref={(element) => { roleButtons.current[index] = element; }} key={team.id} type="button" role="tab" id={`home-role-${team.id}`} aria-controls={`home-panel-${team.id}`} aria-selected={activeRole === team.id} tabIndex={activeRole === team.id ? 0 : -1} className="home-role-tab" onClick={() => setActiveRole(team.id)} onKeyDown={(event) => moveRole(event, index)}>{team.title}</button>)}
               </div>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* Pricing */}
-      <section id="pricing" className="bg-slate-50 dark:bg-slate-800/40">
-        <div className="mx-auto max-w-6xl px-6 py-20">
-          <Reveal className="mx-auto max-w-2xl text-center">
-            <h2 className="text-4xl font-bold">Simple, transparent pricing</h2>
-            <p className="mt-3 text-lg text-slate-500 dark:text-slate-400">Start free and upgrade as your portfolio grows.</p>
-          </Reveal>
-          <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {planList.map((p, i) => (
-              <Reveal key={p.id} delay={(i % 4) * 70}>
-                <div className={`card flex h-full flex-col ${i === 2 ? "ring-2 ring-brand" : ""}`}>
-                  {i === 2 && <div className="mb-2 inline-flex w-fit rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand dark:bg-slate-700 dark:text-gold">Popular</div>}
-                  <div className="text-lg font-semibold">{p.name}</div>
-                  <div className="mt-1 text-3xl font-bold text-brand dark:text-gold">
-                    {Number(p.price_monthly) === 0 ? "Free" : formatCurrency(p.price_monthly)}
-                    {Number(p.price_monthly) > 0 && <span className="text-sm font-normal text-slate-400">/mo</span>}
+              {TEAMS.map((team) => <div key={team.id} role="tabpanel" id={`home-panel-${team.id}`} aria-labelledby={`home-role-${team.id}`} hidden={activeRole !== team.id} tabIndex={0} className="home-role-panel">
+                <h3>{team.heading}</h3>
+                <ul>{team.points.map((point) => <li key={point}><Icon name="check" className="h-4 w-4" />{point}</li>)}</ul>
+              </div>)}
+            </div>
+            <div className="home-team-board" aria-label="How the project partners work together">
+              <div className="home-board-heading"><span><Icon name="folder" className="h-5 w-5" /></span><div><strong>One project. A connected team.</strong><p>Clear responsibilities at every stage.</p></div></div>
+              <div className="home-board-people">
+                {TEAMS.map((team, index) => <div key={team.id}>
+                  {index > 0 && <div className="home-team-connector" aria-hidden="true" />}
+                  <div className={`home-team-node ${activeRole === team.id ? "is-selected" : ""}`}>
+                    <span><Icon name={team.icon} className="h-[18px] w-[18px]" /></span><div><strong>{team.title}</strong><small>{team.caption}</small></div>
+                    {activeRole === team.id && <Icon name="arrowRight" className="h-4 w-4" />}
                   </div>
-                  <ul className="mt-4 flex-1 space-y-2 text-base text-slate-500 dark:text-slate-400">
-                    <li className="flex items-center gap-2"><Icon name="check" className="h-4 w-4 shrink-0 text-status-healthy" strokeWidth={2.5} /> {p.max_projects == null ? "Unlimited" : p.max_projects} projects</li>
-                    <li className="flex items-center gap-2"><Icon name="check" className="h-4 w-4 shrink-0 text-status-healthy" strokeWidth={2.5} /> {p.max_users == null ? "Unlimited" : p.max_users} users</li>
-                    <li className="flex items-center gap-2"><Icon name="check" className="h-4 w-4 shrink-0 text-status-healthy" strokeWidth={2.5} /> {p.max_storage_mb == null ? "Unlimited" : `${(p.max_storage_mb / 1024).toFixed(0)} GB`} storage</li>
+                </div>)}
+              </div>
+              <p className="home-board-footnote"><Icon name="badgeCheck" className="h-4 w-4" /> The right access. The same direction.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="workflow" className="home-section home-workflow">
+          <div className="home-container">
+            <div className="home-section-heading"><div><Eyebrow>One connected journey</Eyebrow><h2>From first bid<br />to final handover.</h2></div><p>A clear next step for every team. Keep the decisions, details and progress connected along the way.</p></div>
+            <ol className="home-workflow-steps">
+              {WORKFLOW.map((step, index) => <li key={step.title} className="home-workflow-step"><span>0{index + 1}</span><h3>{step.title}</h3><p>{step.description}</p></li>)}
+            </ol>
+          </div>
+        </section>
+
+        <section id="pricing" className="home-section home-container">
+          <div className="home-pricing-head"><Eyebrow>Room for your next chapter</Eyebrow><h2>Start small.<br />Build something bigger.</h2><p>Choose the space your team needs today.<br />Your plan can grow alongside your projects.</p></div>
+          {isLoading ? <div className="home-pricing-state" role="status">Loading available plans...</div> : isError ? <div className="home-pricing-state" role="alert"><p>We couldn't load the plans. Please try again.</p><button type="button" className="home-btn home-btn-secondary" onClick={() => refetch()}>Try again</button></div> : planList.length ? (
+            <div className="home-plans">
+              {planList.map((plan) => {
+                const featured = plan.code === "professional";
+                const free = Number(plan.price_monthly) === 0;
+                return <article key={plan.id} className={`home-plan ${featured ? "is-featured" : ""}`}>
+                  <div className="home-plan-tag">{featured ? "Room to grow" : free ? "A place to begin" : plan.code === "enterprise" ? "For bigger ambitions" : "Your next step"}</div>
+                  <h3>{plan.name}</h3><div className="home-plan-price">{planPrice(plan)}</div><div className="home-plan-period">{free ? "Get your workspace started" : "per month"}</div>
+                  <ul>
+                    <li><Icon name="check" className="h-3.5 w-3.5" />{plan.max_projects == null ? "Unlimited" : plan.max_projects} projects</li>
+                    <li><Icon name="check" className="h-3.5 w-3.5" />{plan.max_users == null ? "Unlimited" : plan.max_users} team members</li>
+                    <li><Icon name="check" className="h-3.5 w-3.5" />{storageLabel(plan.max_storage_mb)}</li>
                   </ul>
-                  <Link to="/register" className="btn-primary mt-5 w-full">Get started</Link>
-                </div>
-              </Reveal>
-            ))}
-            {planList.length === 0 && (
-              <p className="col-span-full text-center text-sm text-slate-400">Loading plans…</p>
-            )}
-          </div>
-        </div>
-      </section>
+                  <Link to={planPath} className={`home-btn ${featured ? "home-btn-primary" : "home-btn-secondary"}`}>{user ? "Manage your plan" : free ? "Start for free" : "Get started"} <Icon name="arrowRight" className="h-3.5 w-3.5" /></Link>
+                </article>;
+              })}
+            </div>
+          ) : <div className="home-pricing-state">Plans are not available right now. Please check back shortly.</div>}
+        </section>
 
-      {/* CTA */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-brand to-brand-800 text-white">
-        <div className="relative mx-auto max-w-4xl px-6 py-16 text-center">
-          <h2 className="text-4xl font-bold">Ready to deliver your next project on time and on budget?</h2>
-          <p className="mt-3 text-brand-100/90">Join teams managing construction the modern way.</p>
-          <Link to={user ? "/dashboard" : "/register"}
-            className="mt-6 inline-flex rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-brand-800 transition hover:-translate-y-0.5 hover:bg-gold-600">
-            {user ? "Open dashboard" : "Create your free account"}
-          </Link>
-        </div>
-      </section>
+        <section className="home-section home-container home-faq" aria-labelledby="home-faq-title">
+          <div><Eyebrow>A few helpful answers</Eyebrow><h2 id="home-faq-title">Before you<br />break ground.</h2></div>
+          <div className="home-faq-list">{FAQS.map((faq) => <details key={faq.question}><summary>{faq.question}<Icon name="plus" className="h-[18px] w-[18px]" /></summary><p>{faq.answer}</p></details>)}</div>
+        </section>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-8 px-6 py-12 sm:grid-cols-4">
-          <div className="col-span-2 sm:col-span-1">
-            <Logo />
-            <p className="mt-3 max-w-xs text-sm text-slate-400">Build smarter. Deliver faster.</p>
-          </div>
-          <div>
-            <div className="text-sm font-semibold">Product</div>
-            <ul className="mt-3 space-y-2 text-sm text-slate-500 dark:text-slate-400">
-              <li><a href="#features" className="hover:text-brand">Features</a></li>
-              <li><a href="#workflow" className="hover:text-brand">Workflow</a></li>
-              <li><a href="#pricing" className="hover:text-brand">Pricing</a></li>
-            </ul>
-          </div>
-          <div>
-            <div className="text-sm font-semibold">Account</div>
-            <ul className="mt-3 space-y-2 text-sm text-slate-500 dark:text-slate-400">
-              <li><Link to="/login" className="hover:text-brand">Sign in</Link></li>
-              <li><Link to="/register" className="hover:text-brand">Get started</Link></li>
-            </ul>
-          </div>
-          <div>
-            <div className="text-sm font-semibold">Roles</div>
-            <ul className="mt-3 space-y-2 text-sm text-slate-500 dark:text-slate-400">
-              <li>Client / Owner</li>
-              <li>Contractor</li>
-              <li>Consultant</li>
-            </ul>
-          </div>
-        </div>
-        <div className="border-t border-slate-100 dark:border-slate-800">
-          <div className="mx-auto max-w-6xl px-6 py-6 text-center text-sm text-slate-400">
-            © {new Date().getFullYear()} WCPMS — Build smarter. Deliver faster.
-          </div>
+        <section className="home-container home-closing">
+          <div><h2>Good things<br />are built together.</h2><p>Give your next project a better place to begin.</p></div>
+          <Link to={startPath} className="home-btn home-btn-primary">{user ? "Open your workspace" : "Create your free workspace"} <Icon name="arrowRight" className="h-4 w-4" /></Link>
+        </section>
+      </main>
+
+      <footer className="home-footer">
+        <div className="home-container">
+          <div className="home-footer-top"><div><Logo /><p>A little more connected. A lot more possible.</p></div><nav className="home-footer-links" aria-label="Footer navigation">{LINKS.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}<Link to={user ? homePath : "/login"}>{user ? "Your workspace" : "Sign in"}</Link></nav></div>
+          <div className="home-footer-bottom"><span>© {new Date().getFullYear()} WCPMS. All rights reserved.</span><span>Built for clients, contractors and consultants.</span></div>
         </div>
       </footer>
     </div>

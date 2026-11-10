@@ -8,6 +8,14 @@ export function useCertificates(params = {}) {
   });
 }
 
+export function useCertificate(id) {
+  return useQuery({
+    queryKey: ["certificate", id],
+    queryFn: async () => (await api.get(`/payments/certificates/${id}/`)).data,
+    enabled: !!id,
+  });
+}
+
 export function useRaiseCertificate() {
   const qc = useQueryClient();
   return useMutation({
@@ -23,6 +31,8 @@ export function useCertificateAction(action) {
   return useMutation({
     mutationFn: async ({ id, ...payload }) =>
       (await api.post(`/payments/certificates/${id}/${action}/`, payload)).data,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["certificates"] }),
+    onSuccess: () => Promise.all(
+      ["certificates", "certificate", "budget-plans", "expenses", "dashboard", "notifications"].map((key) => qc.invalidateQueries({ queryKey: [key] }))
+    ),
   });
 }

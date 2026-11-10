@@ -4,10 +4,11 @@ import { statusTone } from "../../utils/format.js";
 export default function Badge({ status, label }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusTone(
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${statusTone(
         status
       )}`}
     >
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-70" aria-hidden="true" />
       {label || status}
     </span>
   );

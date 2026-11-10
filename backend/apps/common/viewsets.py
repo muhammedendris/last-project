@@ -11,7 +11,8 @@ resource. It:
 * enforces optimistic-concurrency on update (SRS §4.13.1),
 * writes an audit-log entry for create/update/delete (SRS NFR-8).
 """
-from rest_framework import viewsets
+from django.db import transaction
+from rest_framework import serializers, viewsets
 
 from .exceptions import ConcurrencyError
 from .permissions import RoleBasedAccessPermission
@@ -68,16 +69,18 @@ class TenantScopedModelViewSet(viewsets.ModelViewSet):
         instance = serializer.save(**save_kwargs)
         self._audit("create", instance)
 
+    @transaction.atomic
     def perform_update(self, serializer):
         # Optimistic concurrency: reject stale writes (SRS §4.13.1).
         incoming_version = self.request.data.get("row_version")
-        instance = serializer.instance
+        instance = self.get_queryset().select_for_update().get(pk=serializer.instance.pk)
+        serializer.instance = instance
         if incoming_version is not None and instance is not None:
             try:
                 if int(incoming_version) != instance.row_version:
                     raise ConcurrencyError()
             except (TypeError, ValueError):
-                pass
+                raise serializers.ValidationError({"row_version": "A valid row version is required."})
         instance = serializer.save()
         self._audit("update", instance)
 

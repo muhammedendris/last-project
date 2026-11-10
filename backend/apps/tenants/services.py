@@ -15,7 +15,7 @@ from .models import SubscriptionPlan, TenantSubscription
 def ensure_plans_seeded():
     """Create the default plan catalogue if it does not yet exist."""
     for spec in DEFAULT_PLAN_CATALOGUE:
-        SubscriptionPlan.objects.update_or_create(
+        SubscriptionPlan.objects.get_or_create(
             code=spec["code"],
             defaults={
                 "name": spec["name"],
@@ -106,3 +106,10 @@ def check_user_quota(tenant):
     """Raise QuotaExceededError if adding another user exceeds the plan."""
     subscription = get_or_create_subscription(tenant)
     _assert_within_limit(_count_users(tenant), subscription.plan.max_users, "users")
+
+
+def check_storage_quota(tenant, incoming_bytes, replaced_bytes=0):
+    limit = get_or_create_subscription(tenant).plan.max_storage_mb
+    projected = _used_storage_mb(tenant) + (incoming_bytes - replaced_bytes) / (1024 * 1024)
+    if limit is not None and projected > limit:
+        raise QuotaExceededError(detail="This upload exceeds your storage allowance. Remove unused documents or upgrade your plan.")

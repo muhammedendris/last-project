@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   usePlans,
   useUsage,
@@ -21,7 +21,7 @@ function UsageBar({ label, used, limit }) {
   const tone = pct >= 90 ? "bg-status-blocked" : pct >= 75 ? "bg-status-atrisk" : "bg-status-healthy";
   return (
     <div>
-      <div className="mb-1 flex justify-between text-sm">
+      <div className="mb-1 flex flex-wrap justify-between gap-2 text-sm">
         <span className="text-slate-500">{label}</span>
         <span className="font-medium">
           {formatNumber(used, 0)} / {unlimited ? "∞" : formatNumber(limit, 0)}
@@ -37,6 +37,7 @@ function UsageBar({ label, used, limit }) {
 
 export default function Billing() {
   const { user } = useAuth();
+  const canManage = hasRole(user, ADMIN_ROLES);
   const { data: usage, isLoading } = useUsage();
   const { data: subscription } = useSubscription();
   const { data: plans } = usePlans();
@@ -44,66 +45,119 @@ export default function Billing() {
   const verifyChapa = useVerifyChapa();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState(null); // { tone: "success" | "error", text }
+  const [notice, setNotice] = useState(null); // { tone: "success" | "info" | "error", text }
+  const [confirmedPayment, setConfirmedPayment] = useState(null);
+  const [verificationAttempt, setVerificationAttempt] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [pendingCode, setPendingCode] = useState("");
-  const settledRef = useRef("");
+  const [pendingTxRef, setPendingTxRef] = useState(() =>
+    typeof window === "undefined" ? "" : sessionStorage.getItem("wcpms_pending_chapa_tx_ref") || ""
+  );
 
-  const canManage = hasRole(user, ADMIN_ROLES);
   const planList = Array.isArray(plans) ? plans : [];
+  const returnedTxRef = searchParams.get("tx_ref");
+  const activeTxRef = returnedTxRef || pendingTxRef;
 
-  // Chapa sends the shopper back to /billing?tx_ref=… — settle it here. Chapa
-  // also calls the backend's callback_url, but that cannot reach localhost, so
-  // in development this is what actually activates the plan. Verification is
-  // idempotent server-side, so both paths racing is harmless.
+  // Keep Chapa's hosted success page open so the customer can use Chapa's own
+  // receipt controls. This tab verifies in the background and activates the plan.
+  // returnedTxRef also supports checkout sessions created before this behavior.
   useEffect(() => {
-    const txRef = searchParams.get("tx_ref");
-    if (!txRef || settledRef.current === txRef) return;
-    settledRef.current = txRef; // StrictMode runs effects twice; settle only once
+    const txRef = activeTxRef;
+    if (!txRef) return undefined;
 
-    // Drop tx_ref up front so a refresh cannot replay it and the effect cannot
-    // re-enter while the request is still in flight.
-    const next = new URLSearchParams(searchParams);
-    next.delete("tx_ref");
-    setSearchParams(next, { replace: true });
+    let cancelled = false;
+    const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-    // A local flag rather than the mutation's own isPending: under StrictMode
-    // the remount leaves that observer stuck true, which froze the plan buttons
-    // and left the "confirming" spinner up next to the success banner.
-    setConfirming(true);
-    verifyChapa
-      .mutateAsync(txRef)
-      .then((txn) =>
-        setNotice(
-          txn.status === "success"
-            ? { tone: "success", text: `Payment confirmed — you are now on the ${txn.plan_name} plan.` }
-            : { tone: "error", text: "That payment was not completed, so your plan is unchanged." }
-        )
-      )
-      .catch((err) =>
-        setNotice({ tone: "error", text: errorMessage(err, "Could not confirm the payment.") })
-      )
-      .finally(() => setConfirming(false));
+    async function confirmPayment() {
+      setConfirming(true);
+      let lastError = null;
+
+      // Ten minutes is long enough for the customer to complete the test flow,
+      // inspect Chapa's success page and download its receipt.
+      for (let attempt = 0; attempt < 120 && !cancelled; attempt += 1) {
+        try {
+          const txn = await verifyChapa.mutateAsync(txRef);
+          if (cancelled) return;
+          if (txn.status === "success") {
+            setConfirmedPayment(txn);
+            sessionStorage.removeItem("wcpms_pending_chapa_tx_ref");
+            setPendingTxRef("");
+            // Keep the reference so refreshing this confirmation can safely
+            // reload the verified payment without charging or applying it again.
+            setSearchParams((previous) => {
+              const next = new URLSearchParams(previous);
+              next.set("tx_ref", txRef);
+              return next;
+            }, { replace: true });
+            setNotice(null);
+            setConfirming(false);
+            return;
+          }
+          lastError = null;
+        } catch (err) {
+          if (cancelled) return;
+          lastError = err;
+        }
+        await wait(5000);
+      }
+
+      if (!cancelled) {
+        setNotice({
+          tone: "error",
+          text: lastError
+            ? errorMessage(lastError, "Could not confirm the payment yet.")
+            : "Payment is still awaiting confirmation. Check again before starting another payment.",
+        });
+        setConfirming(false);
+      }
+    }
+
+    confirmPayment();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [activeTxRef, verificationAttempt]);
 
   async function choosePlan(plan) {
     setError("");
     setNotice(null);
+    setConfirmedPayment(null);
+    setPendingTxRef("");
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("tx_ref");
+      return next;
+    }, { replace: true });
     setPendingCode(plan.code);
     const isFree = Number(plan.price_monthly) === 0;
+    const chapaTab = isFree ? null : window.open("about:blank", "_blank");
     try {
       const result = await subscribe.mutateAsync({
         plan_code: plan.code,
         provider: isFree ? "manual" : "chapa",
       });
       if (result?.checkout_url) {
-        // Hand off to Chapa. The plan changes only once we verify on return.
-        window.location.assign(result.checkout_url);
+        sessionStorage.setItem("wcpms_pending_chapa_tx_ref", result.tx_ref);
+        if (!chapaTab) {
+          // Resume verification on Back, after the checkout page has been
+          // viewed. Do not start background requests in a tab that is leaving.
+          window.location.assign(result.checkout_url);
+          return;
+        }
+        setPendingTxRef(result.tx_ref);
+        setNotice({
+          tone: "info",
+          text: "Chapa opened in a new tab. Complete payment and download Chapa's receipt there; this page will activate your plan automatically.",
+        });
+        chapaTab.opener = null;
+        chapaTab.location.href = result.checkout_url;
         return;
       }
+      chapaTab?.close();
       setNotice({ tone: "success", text: `You are now on the ${plan.name} plan.` });
     } catch (err) {
+      chapaTab?.close();
       setError(errorMessage(err, "Could not change plan."));
     } finally {
       setPendingCode("");
@@ -123,17 +177,59 @@ export default function Billing() {
 
       {confirming && (
         <div className="flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand">
-          <Spinner /> Confirming your payment with Chapa…
+          <Spinner /> Waiting for Chapa payment. Its receipt page will remain open after success…
         </div>
+      )}
+
+      {confirmedPayment && (
+        <section aria-labelledby="payment-confirmation-title" className="card border-emerald-200 dark:border-emerald-800">
+          <h2 id="payment-confirmation-title" className="text-lg font-semibold text-emerald-700 dark:text-emerald-300">
+            Payment successful
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Your {confirmedPayment.plan_name} plan is active. Chapa's receipt stays in the checkout tab, where you can view or download it.
+          </p>
+          <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-slate-500">Amount paid</dt>
+              <dd className="mt-1 font-medium">{confirmedPayment.currency} {formatNumber(confirmedPayment.amount, 2)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Confirmed on</dt>
+              <dd className="mt-1 font-medium">{formatDate(confirmedPayment.verified_at)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Payment reference</dt>
+              <dd className="mt-1 break-all font-medium">{confirmedPayment.tx_ref}</dd>
+            </div>
+            {confirmedPayment.chapa_reference && (
+              <div>
+                <dt className="text-slate-500">Chapa reference</dt>
+                <dd className="mt-1 break-all font-medium">{confirmedPayment.chapa_reference}</dd>
+              </div>
+            )}
+          </dl>
+          <Link className="btn-primary mt-5 inline-flex" to="/dashboard">Continue to dashboard</Link>
+        </section>
       )}
 
       {notice && (
         <div className={`rounded-lg px-3 py-2 text-sm ${
           notice.tone === "success"
             ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-            : "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+            : notice.tone === "info"
+              ? "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
+              : "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
         }`}>
           {notice.text}
+          {notice.tone === "error" && activeTxRef && !confirming && (
+            <button type="button" className="ml-2 font-semibold underline" onClick={() => {
+              setNotice(null);
+              setVerificationAttempt((attempt) => attempt + 1);
+            }}>
+              Check payment again
+            </button>
+          )}
         </div>
       )}
 
@@ -177,7 +273,7 @@ export default function Billing() {
       {/* Plan catalogue */}
       <div>
         <h3 className="mb-3 font-semibold">Available plans</h3>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
           {planList.map((p) => {
             const current = p.code === usage?.plan;
             const isFree = Number(p.price_monthly) === 0;

@@ -200,8 +200,16 @@ def generate_and_send(purpose, email, extra=None):
     except Exception:  # pragma: no cover - email must never break the flow
         logger.exception("Failed sending %s OTP to %s", purpose, email)
         return code, False
-    # A backend may report zero accepted recipients without raising; treat that
-    # as undelivered too rather than claiming success.
+    # Local backends return 1 even though no email reaches an inbox.
+    if settings.EMAIL_BACKEND in {
+        "django.core.mail.backends.console.EmailBackend",
+        "django.core.mail.backends.filebased.EmailBackend",
+        "django.core.mail.backends.locmem.EmailBackend",
+        "django.core.mail.backends.dummy.EmailBackend",
+    }:
+        logger.warning("OTP email delivery is disabled by the configured mail backend")
+        return code, False
+    # A backend may report zero accepted recipients without raising.
     if not sent:
         logger.error("Mail backend accepted no recipient for %s OTP to %s", purpose, email)
         return code, False

@@ -1,5 +1,6 @@
 """Budget plan, category and expense API endpoints."""
 from django.utils import timezone
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -19,7 +20,7 @@ from .serializers import (
 
 BUDGET_WRITE_ROLES = {Role.CLIENT_ADMIN, Role.FINANCE_CONTROLLER,
                       Role.CONTRACTOR_ADMIN, Role.CONTRACTOR_PM}
-BUDGET_APPROVE_ROLES = {Role.CLIENT_ADMIN, Role.FINANCE_CONTROLLER}
+BUDGET_APPROVE_ROLES = BUDGET_WRITE_ROLES
 EXPENSE_WRITE_ROLES = BUDGET_WRITE_ROLES | {Role.SITE_ENGINEER}
 
 # Financial records belong to the tenant that owns them. The platform
@@ -42,6 +43,25 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
         "approve": BUDGET_APPROVE_ROLES,
     }
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        # A changed plan needs a fresh approval before more expenditure.
+        serializer.instance = self.get_queryset().select_for_update().get(pk=serializer.instance.pk)
+        if "total_amount" in serializer.validated_data:
+            serializer.validate_total_amount(serializer.validated_data["total_amount"])
+        serializer.validated_data.update(is_approved=False, approved_by=None, approved_at=None)
+        super().perform_update(serializer)
+        project = serializer.instance.project
+        project.budget_total = serializer.instance.total_amount
+        project.save(update_fields=["budget_total", "updated_at"])
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        project = serializer.instance.project
+        project.budget_total = serializer.instance.total_amount
+        project.save(update_fields=["budget_total", "updated_at"])
+
     @action(detail=True, methods=["get"])
     def summary(self, request, pk=None):
         """Planned-vs-actual budget summary (FREQ-6/FREQ-9)."""
@@ -49,9 +69,10 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
         return Response(services.budget_summary(plan))
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def approve(self, request, pk=None):
         """Approve the budget plan (capabilities per SRS Table 4.22)."""
-        plan = self.get_object()
+        plan = self.get_queryset().select_for_update().get(pk=self.get_object().pk)
         plan.is_approved = True
         plan.approved_by = request.user
         plan.approved_at = timezone.now()
@@ -72,6 +93,28 @@ class BudgetCategoryViewSet(TenantScopedModelViewSet):
         "partial_update": BUDGET_WRITE_ROLES,
         "destroy": BUDGET_WRITE_ROLES,
     }
+
+    def _require_reapproval(self, plan_id, serializer=None):
+        plan = BudgetPlan.objects.select_for_update().get(pk=plan_id)
+        if serializer:
+            serializer.validate({**serializer.validated_data, "plan": plan})
+        plan.is_approved, plan.approved_by, plan.approved_at = False, None, None
+        plan.save()
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        self._require_reapproval(serializer.validated_data["plan"].pk, serializer)
+        super().perform_create(serializer)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        self._require_reapproval(serializer.instance.plan_id, serializer)
+        super().perform_update(serializer)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        self._require_reapproval(instance.plan_id)
+        super().perform_destroy(instance)
 
 
 class ExpenseViewSet(TenantScopedModelViewSet):
@@ -107,3 +150,16 @@ class ExpenseViewSet(TenantScopedModelViewSet):
         )
         serializer.instance = expense
         self._audit("create", expense)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        instance = self.get_queryset().select_for_update().get(pk=serializer.instance.pk)
+        data = serializer.validated_data
+        expense = services.record_expense(
+            project=instance.project, user=self.request.user, instance=instance,
+            amount=data.get("amount", instance.amount), expense_date=data.get("expense_date", instance.expense_date),
+            description=data.get("description", instance.description), category=data.get("category", instance.category),
+            receipt=data.get("receipt", instance.receipt), force=data.get("force", False),
+        )
+        serializer.instance = expense
+        self._audit("update", expense)

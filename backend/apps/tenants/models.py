@@ -6,7 +6,11 @@ SRS §1.1). Tenants are the root of the multi-tenant isolation model: almost
 every other entity carries a ``tenant`` FK back to this table. The Tenant
 model itself is therefore NOT tenant-scoped.
 """
+from decimal import Decimal
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils.text import slugify
 
@@ -59,6 +63,44 @@ class Tenant(TimeStampedModel):
     @property
     def is_consultant(self):
         return self.tenant_type == TenantType.CONSULTANT
+
+
+class ConsultantProfile(TimeStampedModel):
+    """Public marketplace details for a Consultant organisation."""
+
+    tenant = models.OneToOneField(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="consultant_profile",
+        limit_choices_to={"tenant_type": TenantType.CONSULTANT},
+    )
+    specialization = models.CharField(max_length=180, blank=True)
+    years_of_experience = models.PositiveSmallIntegerField(default=0)
+    license_number = models.CharField(max_length=100, blank=True, db_index=True)
+    bio = models.TextField(blank=True)
+    average_rating = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=0,
+        validators=[MinValueValidator(Decimal("0.00")), MaxValueValidator(Decimal("5.00"))],
+    )
+
+    class Meta:
+        ordering = ["tenant__name"]
+        indexes = [
+            models.Index(fields=["specialization"]),
+            models.Index(fields=["average_rating"]),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.tenant_id and self.tenant.tenant_type != TenantType.CONSULTANT:
+            raise ValidationError(
+                {"tenant": "Consultant profiles can only belong to Consultant tenants."}
+            )
+
+    def __str__(self):
+        return f"{self.tenant.name} consultant profile"
 
 
 class SubscriptionPlan(TimeStampedModel):

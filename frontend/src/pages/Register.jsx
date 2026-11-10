@@ -4,6 +4,7 @@ import { api, errorMessage } from "../lib/apiClient.js";
 import Spinner from "../components/ui/Spinner.jsx";
 import OtpInput from "../components/ui/OtpInput.jsx";
 import ThemeToggle from "../components/ui/ThemeToggle.jsx";
+import Icon from "../components/ui/Icon.jsx";
 
 const TENANT_TYPES = [
   { value: "client", label: "Client / Owner (e.g. university)" },
@@ -27,6 +28,7 @@ export default function Register() {
   const [info, setInfo] = useState("");
   const [sendFailed, setSendFailed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -45,8 +47,9 @@ export default function Register() {
     setLoading(true);
     try {
       const { data } = await api.post("/auth/register/", form);
-      setInfo(`We sent a 6-digit code to ${form.email} to verify it's you.`);
-      setSendFailed(deliveryFailed(data));
+      const failed = deliveryFailed(data);
+      setInfo(failed ? "" : `We sent a 6-digit code to ${data.email} to verify it's you. Check your inbox or spam folder.`);
+      setSendFailed(failed);
       setStep("otp");
     } catch (err) {
       setError(errorMessage(err, "Registration failed."));
@@ -71,27 +74,33 @@ export default function Register() {
   }
 
   async function onResend() {
+    if (resending) return;
     setError("");
     setInfo("");
+    setResending(true);
     try {
       const { data } = await api.post("/auth/register/resend/", { email: form.email });
       setCode("");
-      setInfo("A fresh code is on its way.");
-      setSendFailed(deliveryFailed(data));
+      const failed = deliveryFailed(data);
+      setInfo(failed ? "" : "A fresh code is on its way. Check your inbox or spam folder.");
+      setSendFailed(failed);
     } catch (err) {
       setError(errorMessage(err, "Couldn't resend the code."));
+    } finally {
+      setResending(false);
     }
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center px-6 py-10">
+    <div className="auth-page auth-surface relative flex items-center justify-center">
+      <Link to="/" className="absolute left-5 top-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">W<span className="text-gold">.</span></span> WCPMS</Link>
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
 
-      <div className="card w-full max-w-lg">
+      <div className="card w-full max-w-lg sm:p-8">
         <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand text-lg font-bold text-white">
             W
           </div>
           <div>
@@ -155,25 +164,25 @@ export default function Register() {
             {info && <p className="text-sm text-slate-500 dark:text-slate-400">{info}</p>}
 
             {sendFailed && (
-              <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                We couldn't deliver that email — the mail server rejected it. Check the
-                address is real and reachable, then try “Resend code”.
+              <div role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                We couldn't send your verification email. Try “Resend code”. If this
+                continues, contact support so we can check the email service.
               </div>
             )}
 
             <OtpInput value={code} onChange={setCode} />
 
-            <button type="submit" className="btn-primary w-full" disabled={loading || code.length < 6}>
+            <button type="submit" className="btn-primary w-full" disabled={loading || resending || code.length < 6}>
               {loading ? <Spinner /> : "Verify & create account"}
             </button>
 
             <div className="flex items-center justify-between text-sm">
-              <button type="button" onClick={() => { setStep("details"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
-                className="text-slate-500 hover:text-brand dark:text-slate-400">
-                ← Back
+              <button type="button" disabled={loading || resending} onClick={() => { setStep("details"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-brand dark:text-slate-400">
+                <Icon name="arrowLeft" className="h-4 w-4 shrink-0" /> Back
               </button>
-              <button type="button" onClick={onResend} className="font-medium text-brand hover:underline">
-                Resend code
+              <button type="button" onClick={onResend} disabled={loading || resending} className="font-medium text-brand hover:underline disabled:opacity-50">
+                {resending ? "Sending…" : "Resend code"}
               </button>
             </div>
           </form>

@@ -29,6 +29,13 @@ export const TENANT_TYPES = {
   CONSULTANT: "consultant",
 };
 
+export const CLIENT_ROLES = [
+  ROLES.CLIENT_ADMIN,
+  ROLES.PROCUREMENT_MANAGER,
+  ROLES.FINANCE_CONTROLLER,
+  ROLES.CLIENT_VIEWER,
+];
+
 // Roles that administer their own tenant (mirrors TENANT_ADMIN_ROLES).
 export const TENANT_ADMIN_ROLES = [
   ROLES.CLIENT_ADMIN,

@@ -44,7 +44,7 @@ export default function OtpInput({
   }
 
   return (
-    <div className="flex justify-between gap-2" onPaste={handlePaste}>
+    <div className="grid gap-1.5 sm:gap-2" style={{ gridTemplateColumns: `repeat(${length}, minmax(0, 1fr))` }} onPaste={handlePaste}>
       {Array.from({ length }).map((_, i) => (
         <input
           key={i}
@@ -60,7 +60,7 @@ export default function OtpInput({
           onChange={(e) => handleChange(i, e)}
           onKeyDown={(e) => handleKeyDown(i, e)}
           onFocus={() => focusBox(value.length)}
-          className="h-12 w-full rounded-lg border border-slate-300 text-center text-lg font-semibold
+          className="h-12 w-full min-w-0 rounded-lg border border-slate-300 text-center text-lg font-semibold
                      text-slate-800 outline-none transition focus:border-brand focus:ring-2
                      focus:ring-brand/20 disabled:opacity-50 dark:border-slate-600
                      dark:bg-slate-700 dark:text-slate-100"

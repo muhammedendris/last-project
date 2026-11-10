@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (
     ChangePasswordView,
+    CsrfTokenView,
     LoginView,
     LogoutView,
     MeView,
@@ -21,6 +22,7 @@ router = DefaultRouter()
 router.register("users", UserViewSet, basename="user")
 
 urlpatterns = [
+    path("csrf/", CsrfTokenView.as_view(), name="csrf-token"),
     path("register/", RegisterView.as_view(), name="register"),
     path("register/verify/", RegisterVerifyView.as_view(), name="register-verify"),
     path("register/resend/", RegisterResendView.as_view(), name="register-resend"),

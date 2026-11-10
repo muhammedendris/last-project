@@ -102,7 +102,7 @@ export default function Users() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="page-header">
         <div>
           <h1 className="text-2xl font-semibold">Members</h1>
           <p className="text-sm text-slate-500">
@@ -130,7 +130,7 @@ export default function Users() {
           message="Add teammates to collaborate in your workspace."
         />
       ) : (
-        <div className="card overflow-x-auto p-0">
+        <div className="card table-scroll p-0">
           <table className="min-w-full text-sm">
             <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
               <tr>

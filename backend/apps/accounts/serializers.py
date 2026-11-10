@@ -9,6 +9,7 @@ from apps.common.exceptions import TenantIsolationError
 from apps.common.tenant_context import bypass_tenant_scope, tenant_context
 
 from .models import User
+from .passwords import validate_password_history
 
 
 class TokenObtainSerializer(TokenObtainPairSerializer):
@@ -175,6 +176,12 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = ["full_name", "department", "phone", "avatar"]
 
+    def validate_avatar(self, value):
+        if value:
+            from apps.common.validators import validate_upload_size
+            validate_upload_size(value)
+        return value
+
 
 class ChangePasswordSerializer(serializers.Serializer):
     """FREQ-4: change password after re-verifying the current one."""
@@ -196,6 +203,7 @@ class ChangePasswordSerializer(serializers.Serializer):
             )
         user = self.context["request"].user
         validate_password(attrs["new_password"], user=user)
+        validate_password_history(user, attrs["new_password"])
         return attrs
 
     def save(self, **kwargs):

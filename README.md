@@ -84,6 +84,21 @@ cp .env.example .env        # VITE_API_BASE_URL defaults to the local API
 npm run dev
 ```
 
+## Email verification
+
+Signup emails a six-digit code before creating the account. Set `EMAIL_HOST_USER`
+and `EMAIL_HOST_PASSWORD` in `backend/.env` to enable SMTP in both `dev` and
+`local_run`. For Gmail, use a Google App Password with two-step verification
+enabled; the defaults are `smtp.gmail.com`, port `465`, `EMAIL_USE_SSL=True`,
+and `EMAIL_USE_TLS=False`. Port `587` uses `EMAIL_USE_SSL=False` and
+`EMAIL_USE_TLS=True`. Set only one of SSL/TLS to true. A blank
+`DEFAULT_FROM_EMAIL` uses the SMTP login address.
+
+Restart the backend after changing `.env`. Without SMTP credentials, development
+prints codes to the console and reports `delivered: false`; it does not send
+email. Production honours the same SMTP settings. Check spam if the mail provider
+accepts the message but it does not appear in the inbox.
+
 ## Demo data & logins
 
 `seed_demo` creates an idempotent, multi-tenant demo scenario: a Client
@@ -133,6 +148,13 @@ see `backend/.env.example` for the full list. Key variables:
 
 ## AI Insights (optional)
 
+The **Recommendations** workspace page provides project, type and priority
+filters, actionable cards and pagination. It includes category budget and
+rest-day alerts, and refreshes after changes to operational data. See
+[Recommendations](docs/recommendations.md) for rule thresholds, API filters and
+validation. Optional AI commentary loads separately through the **AI insights**
+filter so it does not delay the operational feed.
+
 The recommendation engine (`GET /api/v1/recommendations/`) ships with rule-based
 heuristics that always work. When `OPENAI_API_KEY` is set, an additional
 **AI-insights** layer (`apps/recommendations/ai.py`) sends an **aggregate,
@@ -176,6 +198,10 @@ python manage.py seed_demo                          # re-run -> proves idempoten
 PowerShell users set env vars with `$env:NAME = "value"` instead of `export`.
 
 ## API documentation
+
+The [Super Admin guide](docs/super-admin.md) covers platform user administration,
+subscription tier configuration, subscription tracking, audit search and system
+status, with the corresponding SRS requirements and operational limits.
 
 Interactive docs are served by drf-spectacular at **`/api/docs/`** (Swagger UI),
 with the raw OpenAPI 3 schema at **`/api/schema/`**.

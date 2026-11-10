@@ -1,6 +1,7 @@
 """Tenant, plan, subscription and usage API endpoints."""
 import logging
 
+import django_filters
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -8,12 +9,12 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.enums import Role, TenantType
+from apps.common.enums import CLIENT_ROLES, TenantType
 from apps.common.permissions import IsSuperAdmin, IsTenantAdmin, RoleBasedAccessPermission
 
 from . import billing, services
 from .constants import PaymentProvider
-from .models import SubscriptionPlan, Tenant
+from .models import ConsultantProfile, SubscriptionPlan, Tenant
 from .serializers import (
     ChapaTransactionSerializer,
     ConsultantDirectorySerializer,
@@ -125,14 +126,31 @@ class TenantViewSet(viewsets.ModelViewSet):
         txn = billing.verify_chapa_payment(tx_ref, expected_tenant_id=request.user.tenant_id)
         return Response(ChapaTransactionSerializer(txn).data)
 
+class ConsultantProfileFilter(django_filters.FilterSet):
+    specialization = django_filters.CharFilter(lookup_expr="icontains")
+    min_experience = django_filters.NumberFilter(
+        field_name="years_of_experience", lookup_expr="gte"
+    )
+    min_rating = django_filters.NumberFilter(
+        field_name="average_rating", lookup_expr="gte"
+    )
+    location = django_filters.CharFilter(
+        field_name="tenant__address", lookup_expr="icontains"
+    )
+
+    class Meta:
+        model = ConsultantProfile
+        fields = []
+
 
 class ConsultantDirectoryViewSet(viewsets.ReadOnlyModelViewSet):
-    """``GET /api/v1/consultants/`` — the registered Consultant organisations.
+    """``GET /api/v1/consultants/`` — active public Consultant profiles.
 
     A Client appointing a Consultant to one of its projects has, by definition,
     no prior link to that organisation: the two signed up separately. There is
     therefore nothing to scope the list by, and it returns every *active*
-    Consultant tenant, searchable by name / contact / address.
+    Consultant tenant with a profile, searchable and filterable by the public
+    marketplace fields.
 
     This is one of the few endpoints that reads tenant rows other than the
     caller's own. That is safe for two reasons: ``Tenant`` is not a
@@ -143,16 +161,21 @@ class ConsultantDirectoryViewSet(viewsets.ReadOnlyModelViewSet):
 
     serializer_class = ConsultantDirectorySerializer
     permission_classes = [RoleBasedAccessPermission]
-    search_fields = ["name", "contact_email", "address"]
-    ordering_fields = ["name", "created_at"]
-    ordering = ["name"]
-    # Mirrors CONSULTANT_ASSIGN_ROLES in apps/projects/views.py — the roles that
-    # may browse the directory are exactly the ones that may appoint from it.
-    role_permissions = {"default": {Role.CLIENT_ADMIN, Role.PROCUREMENT_MANAGER}}
+    filterset_class = ConsultantProfileFilter
+    search_fields = [
+        "tenant__name", "tenant__contact_email", "tenant__address",
+        "specialization", "license_number", "bio",
+    ]
+    ordering_fields = [
+        "tenant__name", "years_of_experience", "average_rating", "created_at",
+    ]
+    ordering = ["tenant__name"]
+    allowed_roles = CLIENT_ROLES
 
     def get_queryset(self):
-        return Tenant.objects.filter(
-            tenant_type=TenantType.CONSULTANT, is_active=True
+        return ConsultantProfile.objects.select_related("tenant").filter(
+            tenant__tenant_type=TenantType.CONSULTANT,
+            tenant__is_active=True,
         )
 
 

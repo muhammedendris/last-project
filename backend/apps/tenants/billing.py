@@ -50,7 +50,11 @@ def _get_active_plan(plan_code):
 def change_plan(tenant, plan_code, provider=PaymentProvider.MANUAL):
     """Switch a tenant onto ``plan_code`` immediately (no payment taken)."""
     plan = _get_active_plan(plan_code)
+    return _set_subscription_plan(tenant, plan, provider)
 
+
+def _set_subscription_plan(tenant, plan, provider):
+    """Apply a selected catalogue row after eligibility/payment validation."""
     subscription = get_or_create_subscription(tenant)
     subscription.plan = plan
     subscription.provider = provider
@@ -199,7 +203,9 @@ def _create_chapa_session(tenant, plan, user=None):
         "last_name": _chapa_text(last_name, 50) or "Customer",
         "tx_ref": tx_ref,
         "callback_url": f"{settings.BACKEND_URL}/api/v1/tenants/chapa/callback/",
-        "return_url": f"{settings.FRONTEND_URL}/billing?tx_ref={tx_ref}",
+        # Chapa immediately leaves its success screen when return_url is set,
+        # preventing the customer from using Chapa's own receipt controls. The
+        # SPA stays open in the original tab and polls verification instead.
         "customization": {
             # Chapa caps the modal title, so keep it short.
             "title": _chapa_text("WCPMS plan", 16),
@@ -388,7 +394,13 @@ def apply_successful_payment(tenant_id, plan_code, external_subscription_id="",
     from .models import Tenant
 
     tenant = Tenant.objects.get(pk=tenant_id)
-    subscription = change_plan(tenant, plan_code, provider=provider)
+    # A checkout may have been paid before the operator retired its tier.
+    # Honour verified existing payments while new checkout/plan grants still
+    # go through _get_active_plan and reject unavailable tiers.
+    plan = SubscriptionPlan.objects.filter(code=plan_code).first()
+    if plan is None:
+        raise BusinessRuleError(detail="The paid subscription tier no longer exists.")
+    subscription = _set_subscription_plan(tenant, plan, provider)
     subscription.current_period_end = timezone.now() + timedelta(days=period_days)
     if external_subscription_id:
         subscription.external_subscription_id = external_subscription_id

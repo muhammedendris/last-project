@@ -6,8 +6,10 @@ import Login from "./pages/Login.jsx";
 import Register from "./pages/Register.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
+import Recommendations from "./pages/Recommendations.jsx";
 import Projects from "./pages/Projects.jsx";
 import ProjectDetail from "./pages/ProjectDetail.jsx";
+import Consultants from "./pages/Consultants.jsx";
 import Expenses from "./pages/Expenses.jsx";
 import Bidding from "./pages/Bidding.jsx";
 import Payments from "./pages/Payments.jsx";
@@ -17,9 +19,10 @@ import Documents from "./pages/Documents.jsx";
 import Billing from "./pages/Billing.jsx";
 import Reports from "./pages/Reports.jsx";
 import Users from "./pages/Users.jsx";
-import PlatformAdmin from "./pages/PlatformAdmin.jsx";
+import PlatformConsole from "./pages/PlatformConsole.jsx";
 import NotFound from "./pages/NotFound.jsx";
-import { ROLES } from "./utils/roles.js";
+import Profile from "./pages/Profile.jsx";
+import { CLIENT_ROLES, ROLES } from "./utils/roles.js";
 
 export default function App() {
   return (
@@ -39,11 +42,17 @@ export default function App() {
         }
       >
         <Route path="dashboard" element={<Dashboard />} />
+        <Route path="recommendations" element={<Recommendations />} />
+        <Route path="profile" element={<Profile />} />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:id" element={<ProjectDetail />} />
+        <Route path="consultants" element={
+          <ProtectedRoute roles={CLIENT_ROLES}><Consultants /></ProtectedRoute>
+        } />
         <Route path="expenses" element={<Expenses />} />
         <Route path="bidding" element={<Bidding />} />
         <Route path="payments" element={<Payments />} />
+        <Route path="payments/:id" element={<Payments />} />
         <Route path="workforce" element={<Workforce />} />
         <Route path="materials" element={<Materials />} />
         <Route path="documents" element={<Documents />} />
@@ -53,10 +62,10 @@ export default function App() {
         {/* Platform administration — Super Admin only (the backend enforces the
             same with IsSuperAdmin on every /platform/ endpoint). */}
         <Route
-          path="platform"
+          path="platform/*"
           element={
             <ProtectedRoute roles={[ROLES.SUPER_ADMIN]}>
-              <PlatformAdmin />
+              <PlatformConsole />
             </ProtectedRoute>
           }
         />

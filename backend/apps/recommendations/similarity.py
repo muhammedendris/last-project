@@ -37,6 +37,8 @@ def historical_projects(user):
     collaboration rules (owner / contractor / consultant) are inherited rather
     than reimplemented here.
     """
+    if not getattr(user, "tenant_id", None):
+        return visible_projects_for(user).none()
     return visible_projects_for(user).filter(status__in=HISTORICAL_STATUSES)
 
 
@@ -61,7 +63,7 @@ def project_features(project):
     }
 
 
-def draft_features(*, budget=None, start_date=None, end_date=None, location="", scope=0):
+def draft_features(*, budget=None, start_date=None, end_date=None, location="", scope=None):
     """Feature vector for a project that does not exist yet.
 
     Lets the project-creation form (SRS line 1027) be scored against history
@@ -130,7 +132,7 @@ def similar_projects(user, *, budget=None, start_date=None, end_date=None, locat
         budget=budget, start_date=start_date, end_date=end_date, location=location
     )
 
-    candidates = historical_projects(user).prefetch_related("tasks", "milestones")
+    candidates = historical_projects(user).filter(budget_total__gt=0).prefetch_related("tasks", "milestones").order_by("id")
     if exclude_id is not None:
         candidates = candidates.exclude(pk=exclude_id)
 

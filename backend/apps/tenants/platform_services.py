@@ -16,10 +16,11 @@ import logging
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from apps.common.enums import TenantType
+from apps.common.enums import Role, TENANT_ADMIN_ROLES, TenantType
 from apps.common.exceptions import BusinessRuleError
 from apps.common.tenant_context import bypass_tenant_scope
 
@@ -229,3 +230,103 @@ def platform_activity(limit=25):
         return list(
             AuditLog.objects.select_related("actor", "tenant").order_by("-created_at")[:limit]
         )
+
+
+@transaction.atomic
+def save_platform_user(data, *, actor, user_id=None):
+    """Manage platform accounts with serialized administrator/quota guards."""
+    from apps.accounts.models import User
+    from apps.audit.services import record_audit
+    from rest_framework.exceptions import PermissionDenied, ValidationError
+    from .services import check_user_quota
+
+    # Lock the administrator set before changing membership. Concurrent admins
+    # cannot disable one another and leave the platform without an active admin.
+    admins = list(User.objects.select_for_update().filter(role=Role.SUPER_ADMIN).order_by("pk"))
+    if not any(admin.pk == actor.pk and admin.is_active for admin in admins):
+        raise PermissionDenied("An active platform administrator is required.")
+    # Lock the nullable tenant separately: PostgreSQL cannot lock the nullable
+    # side of the outer join produced by select_related("tenant").
+    user = User.objects.select_for_update().get(pk=user_id) if user_id else None
+    tenant_id = user.tenant_id if user else getattr(data.get("tenant"), "pk", None)
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id) if tenant_id else None
+    new_role = data.get("role", user.role if user else None)
+    new_active = data.get("is_active", user.is_active if user else True)
+    if user:
+        if user.pk == actor.pk and (not new_active or new_role != user.role):
+            raise ValidationError("You cannot disable or change the role of your own administrator account.")
+        losing_admin = user.is_active and user.role in TENANT_ADMIN_ROLES and (not new_active or new_role not in TENANT_ADMIN_ROLES)
+        if tenant and losing_admin and not User.objects.filter(tenant=tenant, role__in=TENANT_ADMIN_ROLES, is_active=True).exclude(pk=user.pk).exists():
+            raise ValidationError("Keep at least one active administrator in this organisation.")
+    if tenant and new_active and (user is None or not user.is_active):
+        if not tenant.is_active:
+            raise ValidationError("Reactivate the organisation before activating its users.")
+        check_user_quota(tenant)
+
+    before = {key: getattr(user, key) for key in ("role", "is_active", "email")} if user else None
+    password = data.pop("password", None)
+    if user is None:
+        user = User(**data)
+        user.set_password(password)
+    else:
+        for key, value in data.items():
+            setattr(user, key, value)
+    user.is_staff = user.role == Role.SUPER_ADMIN
+    user.is_superuser = user.role == Role.SUPER_ADMIN
+    user.full_clean(exclude=["password"])
+    user.save()
+    after = {key: getattr(user, key) for key in ("role", "is_active", "email")}
+    record_audit(actor=actor, tenant_id=user.tenant_id, entity="User", entity_id=user.pk,
+                 action="create" if before is None else ("role_change" if before["role"] != user.role else "update"),
+                 details={"name": user.full_name, "before": before, "after": after})
+    return user
+
+
+def system_status():
+    """Live dependency probes and non-secret deployment configuration (§3.4.1)."""
+    import secrets
+    import time
+    from django.conf import settings
+    from django.core.cache import cache
+    from django.db import connection
+
+    checks = []
+    for name in ("Database", "Cache"):
+        started = time.monotonic()
+        key = "platform-health:" + secrets.token_hex(8)
+        try:
+            if name == "Database":
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                    assert cursor.fetchone()[0] == 1
+            else:
+                cache.set(key, "ok", timeout=30)
+                assert cache.get(key) == "ok"
+            state = "healthy"
+        except Exception:
+            state = "unavailable"
+        finally:
+            if name == "Cache":
+                try:
+                    cache.delete(key)
+                except Exception:
+                    pass
+        checks.append({"name": name, "status": state, "latency_ms": round((time.monotonic() - started) * 1000, 1)})
+    return {
+        "checked_at": timezone.now(),
+        "status": "healthy" if all(item["status"] == "healthy" for item in checks) else "degraded",
+        "checks": checks,
+        "configuration": {
+            "environment": "Development" if settings.DEBUG else "Production",
+            "currency": settings.DEFAULT_CURRENCY,
+            "timezone": settings.TIME_ZONE,
+            "database": connection.vendor,
+            "cache": "In-process cache" if "locmem" in settings.CACHES["default"]["BACKEND"] else "Shared cache",
+            "email": "Console delivery" if "console" in settings.EMAIL_BACKEND else "Configured email backend",
+            "secure_cookies": settings.JWT_COOKIE_SECURE,
+            "access_token_minutes": settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds() / 60,
+            "refresh_token_days": settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds() / 86400,
+            "background_jobs": "Inline execution" if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) else "Background workers (heartbeat not checked)",
+        },
+        "backup": {"status": "not_monitored", "daily_backup_required": True, "recovery_window_days": 7},
+    }

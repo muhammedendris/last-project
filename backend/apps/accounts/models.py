@@ -18,6 +18,12 @@ from apps.common.enums import Role, roles_for_tenant_type
 from apps.common.models import TimeStampedModel
 
 
+class PasswordHistory(TimeStampedModel):
+    """Hashed password history for SRS section 4.11."""
+    user = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="password_history")
+    encoded_password = models.CharField(max_length=128)
+
+
 class UserManager(BaseUserManager):
     """Manager for email-based authentication."""
 
@@ -84,6 +90,16 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.full_name} <{self.email}>"
+
+    def save(self, *args, **kwargs):
+        previous = None
+        if self.pk and (kwargs.get("update_fields") is None or "password" in kwargs["update_fields"]):
+            previous = type(self).objects.filter(pk=self.pk).values_list("password", flat=True).first()
+        super().save(*args, **kwargs)
+        if previous and previous != self.password:
+            PasswordHistory.objects.create(user=self, encoded_password=previous)
+            keep = list(self.password_history.order_by("-created_at", "-id").values_list("id", flat=True)[:5])
+            self.password_history.exclude(pk__in=keep).delete()
 
     @property
     def is_super_admin(self):

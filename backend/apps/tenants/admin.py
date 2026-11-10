@@ -1,6 +1,12 @@
 from django.contrib import admin
 
-from .models import ChapaTransaction, SubscriptionPlan, Tenant, TenantSubscription
+from .models import (
+    ChapaTransaction,
+    ConsultantProfile,
+    SubscriptionPlan,
+    Tenant,
+    TenantSubscription,
+)
 
 
 @admin.register(Tenant)
@@ -9,6 +15,16 @@ class TenantAdmin(admin.ModelAdmin):
     list_filter = ["tenant_type", "is_active"]
     search_fields = ["name", "slug", "contact_email"]
     prepopulated_fields = {"slug": ("name",)}
+
+
+@admin.register(ConsultantProfile)
+class ConsultantProfileAdmin(admin.ModelAdmin):
+    list_display = [
+        "tenant", "specialization", "years_of_experience", "license_number",
+        "average_rating",
+    ]
+    search_fields = ["tenant__name", "specialization", "license_number"]
+    list_filter = ["specialization"]
 
 
 @admin.register(SubscriptionPlan)

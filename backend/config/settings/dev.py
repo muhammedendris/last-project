@@ -1,6 +1,6 @@
-"""Development settings — verbose, permissive, console email."""
+"""Development settings — verbose, with SMTP when credentials are configured."""
 from .base import *  # noqa: F401,F403
-from .base import REST_FRAMEWORK
+from .base import REST_FRAMEWORK, env
 
 DEBUG = True
 
@@ -10,7 +10,11 @@ REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = (
     "rest_framework.renderers.BrowsableAPIRenderer",
 )
 
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+EMAIL_BACKEND = env(
+    "EMAIL_BACKEND",
+    default=("django.core.mail.backends.smtp.EmailBackend" if EMAIL_HOST_USER
+             else "django.core.mail.backends.console.EmailBackend"),
+)
 
 # Allow any localhost origin during development.
 CORS_ALLOW_ALL_ORIGINS = False  # keep False so cookies/credentials work correctly

@@ -6,14 +6,14 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from apps.common.exceptions import BusinessRuleError
+from apps.common.exceptions import BusinessRuleError, BudgetConfirmationRequired, TenantIsolationError
 
 from .models import BudgetCategory, BudgetPlan, Expense
 
 
 @transaction.atomic
 def record_expense(*, project, amount, expense_date, description="", category=None,
-                   receipt=None, user, force=False):
+                   receipt=None, user, force=False, instance=None):
     """Record an expense, validating it against the remaining category budget.
 
     UC-03 basic flow + A1: if the expense would exceed the category's
@@ -24,12 +24,23 @@ def record_expense(*, project, amount, expense_date, description="", category=No
     amount = Decimal(str(amount))
     if amount <= 0:
         raise BusinessRuleError(detail="Expense amount must be greater than zero.")
+    from apps.projects.services import assert_project_visible
+    assert_project_visible(user, project)
+    if category and (category.tenant_id != user.tenant_id or category.plan.project_id != project.pk):
+        raise TenantIsolationError(detail="The category must belong to your organisation and this project.")
+    plan = BudgetPlan.objects.select_for_update().filter(project=project).first()
+    if project.tenant_id == user.tenant_id and (plan is None or not plan.is_approved):
+        raise BusinessRuleError(detail="Approve this project's budget plan before recording expenses.")
+
+    previous = instance.amount if instance else Decimal("0")
+    total_over = bool(plan and amount > plan.total_remaining + previous)
 
     over_budget = False
     if category is not None:
-        remaining = category.remaining
+        category = BudgetCategory.objects.select_for_update().get(pk=category.pk)
+        remaining = category.remaining + (previous if instance and instance.category_id == category.pk else 0)
         if amount > remaining and not force:
-            raise BusinessRuleError(
+            raise BudgetConfirmationRequired(
                 detail=(
                     f"This expense ({amount}) exceeds the remaining budget for "
                     f"'{category.name}' ({remaining}). Confirm to record it anyway."
@@ -37,7 +48,10 @@ def record_expense(*, project, amount, expense_date, description="", category=No
             )
         over_budget = amount > remaining
 
-    expense = Expense.objects.create(
+    if total_over and not force:
+        raise BudgetConfirmationRequired(detail="This expense exceeds the remaining project budget. Confirm to record it anyway.")
+
+    values = dict(
         tenant_id=user.tenant_id,
         project=project,
         category=category,
@@ -47,8 +61,16 @@ def record_expense(*, project, amount, expense_date, description="", category=No
         receipt=receipt,
         recorded_by=user,
     )
+    if instance is None:
+        expense = Expense.objects.create(**values)
+    else:
+        for key, value in values.items():
+            if key != "recorded_by":
+                setattr(instance, key, value)
+        instance.save()
+        expense = instance
 
-    _maybe_alert(project=project, category=category, over_budget=over_budget, user=user)
+    _maybe_alert(project=project, category=category, over_budget=over_budget or total_over, user=user)
     return expense
 
 
@@ -56,7 +78,7 @@ def _maybe_alert(*, project, category, over_budget, user):
     """Emit an in-app notification when spend crosses the alert threshold."""
     from apps.notifications.services import notify
 
-    plan = getattr(project, "budget_plan", None)
+    plan = BudgetPlan.objects.filter(project=project).first()
     if plan is None:
         return
 
@@ -70,7 +92,7 @@ def _maybe_alert(*, project, category, over_budget, user):
                 f"'{category.name if category else 'general'}' is over budget."
             ),
             level="critical",
-            link=f"/projects/{project.id}/budget",
+            link=f"/expenses?project={project.id}",
         )
         return
 
@@ -87,8 +109,12 @@ def _maybe_alert(*, project, category, over_budget, user):
                     f"used {consumed_pct:.0f}% of its planned budget."
                 ),
                 level="warning",
-                link=f"/projects/{project.id}/budget",
+                link=f"/expenses?project={project.id}",
             )
+    elif plan.total_amount > 0 and plan.total_spent / plan.total_amount * 100 >= plan.alert_threshold_percent:
+        notify(tenant_id=user.tenant_id, title="Budget threshold reached", level="warning",
+               message=f"Project '{project.name}' has reached its budget warning threshold.",
+               link=f"/expenses?project={project.id}")
 
 
 def budget_summary(plan: BudgetPlan):

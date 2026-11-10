@@ -5,10 +5,13 @@
 // drawer and any future surface. Type drives the label and accent; severity
 // drives the left border.
 
+import { Link } from "react-router-dom";
+import Icon from "./Icon.jsx";
+
 const SEVERITY_BORDER = {
-  info: "border-l-brand",
-  warning: "border-l-status-atrisk",
-  critical: "border-l-status-blocked",
+  info: "border-l-brand dark:border-l-blue-400",
+  warning: "border-l-status-atrisk dark:border-l-amber-400",
+  critical: "border-l-status-blocked dark:border-l-rose-400",
 };
 
 // One entry per RecommendationType in apps/recommendations/constants.py —
@@ -30,12 +33,12 @@ export default function RecommendationCard({ rec, compact = false }) {
 
   return (
     <div
-      className={`rounded-lg border-l-4 bg-slate-50 p-3 dark:bg-slate-700/40 ${border}`}
+      className={`rounded-xl border border-slate-200/70 border-l-[3px] bg-slate-50/60 p-4 dark:border-slate-600/50 dark:bg-slate-900/30 ${border}`}
       data-testid="recommendation-card"
       data-rec-type={rec.type}
       data-rec-severity={rec.severity}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">{rec.title}</span>
         <span
           className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.chip}`}
@@ -43,7 +46,19 @@ export default function RecommendationCard({ rec, compact = false }) {
           {meta.label}
         </span>
       </div>
-      <div className="mt-0.5 text-xs text-slate-500">{rec.message}</div>
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <span className="capitalize">{rec.severity === "critical" ? "Needs attention now" : rec.severity === "warning" ? "Review soon" : "Suggestion"}</span>
+        {rec.data?.project_name && <span>{rec.data.project_name}</span>}
+      </div>
+      <div className="mt-2 text-xs leading-relaxed text-slate-500">{rec.message}</div>
+      {!compact && rec.data?.category && (
+        <p className="mt-2 text-xs text-slate-500">
+          {Number(rec.data.spent).toLocaleString()} / {Number(rec.data.budget).toLocaleString()} ETB spent ({Number(rec.data.consumed_percent).toFixed(1)}%)
+        </p>
+      )}
+      {!compact && rec.data?.consecutive_present_days && (
+        <p className="mt-2 text-xs text-slate-500">Present for {rec.data.consecutive_present_days} consecutive days, through {rec.data.streak_end}.</p>
+      )}
 
       {/* Comparables behind a Phase 2 budget estimate — shows the user which
           past projects the figure was derived from, rather than asking them to
@@ -60,6 +75,11 @@ export default function RecommendationCard({ rec, compact = false }) {
             </li>
           ))}
         </ul>
+      )}
+      {rec.link?.startsWith("/") && !rec.link.startsWith("//") && (
+        <Link to={rec.link} className="section-link mt-3 inline-flex min-h-9 items-center">
+          {({ budget: "Review budget", material: "Review stock", supplier: "Review suppliers", workforce: "Review workforce", billing: "Review plan" })[rec.type] || "View details"} <Icon name="arrowRight" className="ml-1 h-3.5 w-3.5 shrink-0" />
+        </Link>
       )}
     </div>
   );

@@ -4,36 +4,326 @@
 
 @layer base {
   html {
-    font-family: Inter, Roboto, system-ui, sans-serif;
+    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5rem;
   }
   body {
     @apply bg-slate-50 text-slate-800 antialiased dark:bg-slate-900 dark:text-slate-100;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: #f5f7fb;
+    line-height: 1.55;
+  }
+  .dark body {
+    background-color: #0c1424;
+  }
+  h1, h2, h3 {
+    letter-spacing: -0.025em;
+  }
+  ::selection {
+    background: #dfe8ff;
+    color: #182d62;
+  }
+  :focus-visible {
+    outline: 3px solid #7396ef;
+    outline-offset: 3px;
+  }
+  button, a, input, select, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+  #root {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  img,
+  video {
+    max-width: 100%;
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    overflow-wrap: anywhere;
+  }
+  .grid > * {
+    min-width: 0;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-card bg-white p-5 shadow-card dark:bg-slate-800;
+    @apply min-w-0 rounded-card border border-slate-200/80 bg-white p-4 shadow-card dark:border-slate-700/70 dark:bg-slate-800 sm:p-6;
+    overflow-wrap: anywhere;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm
-           font-medium transition-colors duration-200 ease-in-out disabled:opacity-50
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm
+           font-semibold transition duration-200 ease-in-out disabled:opacity-50
            disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-brand text-white hover:bg-brand-700;
+    @apply btn border border-transparent bg-brand text-white shadow-sm hover:bg-brand-700 active:translate-y-px;
   }
   .btn-ghost {
     @apply btn border border-slate-200 bg-white text-slate-700 hover:bg-slate-50
-           dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200;
+           dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100
+           dark:hover:bg-slate-700 dark:hover:text-white;
   }
   .input {
-    @apply w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none
+    @apply min-h-11 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-base outline-none
            transition focus:border-brand focus:ring-2 focus:ring-brand/20
-           dark:border-slate-600 dark:bg-slate-700;
+           dark:border-slate-600 dark:bg-slate-900/50 sm:text-sm;
   }
   .label {
-    @apply mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300;
+    @apply mb-1.5 block text-sm font-medium text-slate-600 dark:text-slate-300;
+  }
+  .page-header {
+    @apply flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between;
+  }
+  .page-header > :first-child {
+    @apply min-w-0;
+  }
+  .page-header > button {
+    @apply w-full shrink-0 sm:w-auto;
+  }
+  .page-actions {
+    @apply flex flex-col gap-2 sm:flex-row sm:flex-wrap;
+  }
+  .page-actions > button {
+    @apply w-full sm:w-auto;
+  }
+  .form-grid {
+    @apply grid grid-cols-1 gap-3 sm:grid-cols-2;
+  }
+  .table-scroll {
+    @apply relative min-w-0 max-w-full overflow-x-auto overscroll-x-contain;
+    scrollbar-width: thin;
+  }
+  .table-scroll table {
+    width: 100%;
+    min-width: 40rem;
+    overflow-wrap: normal;
+  }
+  .table-scroll th {
+    white-space: nowrap;
+    @apply bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-900/40 dark:text-slate-400;
+  }
+  .table-scroll tbody td {
+    @apply py-4;
+  }
+  .table-scroll tbody tr {
+    @apply transition-colors;
+  }
+  .table-scroll tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .chart-frame {
+    @apply relative h-64 min-w-0 sm:h-72;
+  }
+  .topbar-panel {
+    max-height: calc(100vh - 5.5rem);
+    max-height: calc(100dvh - 5.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .auth-page {
+    @apply min-h-screen px-4 pb-8 pt-20 sm:px-6 sm:pb-10;
+    min-height: 100dvh;
+  }
+  .landing-section {
+    @apply mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20;
+  }
+  .landing-heading {
+    @apply text-3xl font-bold sm:text-4xl;
+  }
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400;
+  }
+  .section-link {
+    @apply inline-flex min-h-9 shrink-0 items-center gap-1.5 text-xs font-semibold text-brand hover:text-brand-700 dark:text-blue-300 dark:hover:text-blue-200;
+  }
+  .workspace-main h1 {
+    @apply text-2xl font-semibold tracking-tight sm:text-[28px];
+  }
+  .workspace-main h1 + p {
+    @apply mt-1.5 leading-relaxed;
+  }
+  .workspace-sidebar {
+    background: #121e34;
+    color: #e8edf6;
+    border-right: 1px solid #24324b;
+  }
+  .workspace-nav-link {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 9px 12px;
+    color: #a8b6ce;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background 160ms, color 160ms;
+  }
+  .workspace-nav-link:hover { background: #1b2b46; color: #fff; }
+  .workspace-nav-link.is-active {
+    background: #293f66;
+    border-color: #3a5280;
+    color: #fff;
+    box-shadow: inset 3px 0 0 #e7bc65;
+  }
+  .workspace-group-label {
+    margin: 20px 12px 7px;
+    color: #8394af;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .workspace-group-label:first-child { margin-top: 8px; }
+  .metric-card { @apply relative flex flex-col gap-4; }
+  .metric-icon { @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl; }
+  .dashboard-budget { background: #172944; color: #fff; border-color: #263e60; }
+  .auth-surface {
+    background-image: radial-gradient(ellipse at 10% 10%, rgb(49 86 184 / 6%), transparent 55%);
+  }
+  .auth-panel {
+    background-image: linear-gradient(180deg, rgb(12 26 47 / 35%), #0d1d34 92%), url('/hero-active-site.jpg');
+    background-size: cover;
+    background-position: center;
+  }
+  .topbar-panel { @apply rounded-xl shadow-xl shadow-slate-900/10; }
+}
+
+/*
+ * Dark-mode contrast guardrails.
+ *
+ * Components can still opt into a specific `dark:` colour. These fallbacks
+ * only repair light-theme utility colours when a component forgot to provide
+ * one, keeping muted copy, links, badges and alerts readable on dark surfaces.
+ */
+@layer utilities {
+  .dark .text-slate-400:not([class*="dark:text-"]),
+  .dark .text-slate-500:not([class*="dark:text-"]) {
+    color: #cbd5e1;
+  }
+
+  .dark .text-slate-600:not([class*="dark:text-"]),
+  .dark .text-slate-700:not([class*="dark:text-"]),
+  .dark .text-slate-800:not([class*="dark:text-"]) {
+    color: #e2e8f0;
+  }
+
+  .dark .text-brand:not([class*="dark:text-"]),
+  .dark .text-brand-700:not([class*="dark:text-"]) {
+    color: #e4c451;
+  }
+
+  .dark .bg-brand-50:not([class*="dark:bg-"]),
+  .dark .bg-brand-100:not([class*="dark:bg-"]) {
+    background-color: rgb(27 42 107 / 45%);
+  }
+
+  .dark .bg-slate-50:not([class*="dark:bg-"]),
+  .dark .bg-slate-100:not([class*="dark:bg-"]) {
+    background-color: #334155;
+  }
+
+  .dark .text-emerald-600:not([class*="dark:text-"]),
+  .dark .text-emerald-700:not([class*="dark:text-"]) {
+    color: #6ee7b7;
+  }
+
+  .dark .bg-emerald-50:not([class*="dark:bg-"]),
+  .dark .bg-emerald-100:not([class*="dark:bg-"]) {
+    background-color: rgb(16 185 129 / 15%);
+  }
+
+  .dark .text-amber-600:not([class*="dark:text-"]),
+  .dark .text-amber-700:not([class*="dark:text-"]),
+  .dark .text-amber-800:not([class*="dark:text-"]) {
+    color: #fcd34d;
+  }
+
+  .dark .bg-amber-50:not([class*="dark:bg-"]),
+  .dark .bg-amber-100:not([class*="dark:bg-"]) {
+    background-color: rgb(245 158 11 / 16%);
+  }
+
+  .dark .text-rose-600:not([class*="dark:text-"]),
+  .dark .text-rose-700:not([class*="dark:text-"]) {
+    color: #fda4af;
+  }
+
+  .dark .bg-rose-50:not([class*="dark:bg-"]),
+  .dark .bg-rose-100:not([class*="dark:bg-"]) {
+    background-color: rgb(244 63 94 / 15%);
+  }
+
+  .dark .text-sky-600:not([class*="dark:text-"]),
+  .dark .text-sky-700:not([class*="dark:text-"]) {
+    color: #7dd3fc;
+  }
+
+  .dark .bg-sky-50:not([class*="dark:bg-"]),
+  .dark .bg-sky-100:not([class*="dark:bg-"]) {
+    background-color: rgb(14 165 233 / 15%);
+  }
+
+  .dark .text-indigo-600:not([class*="dark:text-"]),
+  .dark .text-indigo-700:not([class*="dark:text-"]) {
+    color: #a5b4fc;
+  }
+
+  .dark .bg-indigo-50:not([class*="dark:bg-"]),
+  .dark .bg-indigo-100:not([class*="dark:bg-"]) {
+    background-color: rgb(99 102 241 / 16%);
+  }
+
+  .dark .text-teal-600:not([class*="dark:text-"]),
+  .dark .text-teal-700:not([class*="dark:text-"]) {
+    color: #5eead4;
+  }
+
+  .dark .bg-teal-50:not([class*="dark:bg-"]),
+  .dark .bg-teal-100:not([class*="dark:bg-"]) {
+    background-color: rgb(20 184 166 / 15%);
+  }
+
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: #94a3b8;
+    opacity: 1;
+  }
+}
+
+@media (max-width: 639px) {
+  .table-scroll td,
+  .table-scroll th {
+    padding: 0.75rem;
+  }
+}
+
+/* The canvas stays darker than its elevated panels in dark mode. */
+html:root.dark body { background-color: #0c1424; }
+
+/* Keep iOS from zooming into form controls on touch devices. */
+@media (hover: none) and (pointer: coarse) {
+  .input {
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 

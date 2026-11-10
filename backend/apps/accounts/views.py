@@ -14,6 +14,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.authentication import SessionAuthentication
+from django.middleware.csrf import get_token
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -25,6 +27,7 @@ from apps.common.enums import (
 )
 from apps.common.permissions import IsTenantAdmin, RoleBasedAccessPermission
 from apps.tenants.services import check_user_quota
+from apps.audit.services import record_audit
 
 from .serializers import (
     AssignableRolesSerializer,
@@ -84,7 +87,7 @@ def _otp_sent_payload(email, code, detail="otp_sent", delivered=True):
     return Response(payload, status=status.HTTP_200_OK)
 
 
-def _issue_session(user):
+def _issue_session(user, request=None):
     """Stamp ``last_login``, mint JWTs and return them as HTTP-only cookies.
 
     Shared by single-step login and any other flow that completes a sign-in.
@@ -93,13 +96,29 @@ def _issue_session(user):
     user.save(update_fields=["last_login"])
     tokens = get_tokens_for_user(user)
     response = Response(
-        {"user": UserSerializer(user).data, "access": tokens["access"]},
+        {"user": UserSerializer(user, context={"request": request}).data, "access": tokens["access"]},
         status=status.HTTP_200_OK,
     )
     return set_jwt_cookies(response, tokens["access"], tokens["refresh"])
 
 
-class RegisterView(APIView):
+class PublicAuthAPIView(APIView):
+    authentication_classes = []
+
+    def initial(self, request, *args, **kwargs):
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            SessionAuthentication().enforce_csrf(request)
+        super().initial(request, *args, **kwargs)
+
+
+class CsrfTokenView(PublicAuthAPIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({"csrfToken": get_token(request)})
+
+
+class RegisterView(PublicAuthAPIView):
     """FREQ-1 (+ OTP): validate signup, email a code, defer account creation.
 
     The tenant/user are NOT created here — the validated payload is stashed with
@@ -120,7 +139,7 @@ class RegisterView(APIView):
         return _otp_sent_payload(email, code, delivered=delivered)
 
 
-class RegisterVerifyView(APIView):
+class RegisterVerifyView(PublicAuthAPIView):
     """Confirm the signup OTP, then create the tenant + admin account."""
 
     permission_classes = [AllowAny]
@@ -142,7 +161,7 @@ class RegisterVerifyView(APIView):
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
-class RegisterResendView(APIView):
+class RegisterResendView(PublicAuthAPIView):
     """Re-send the signup code for a pending (not-yet-verified) registration."""
 
     permission_classes = [AllowAny]
@@ -169,7 +188,7 @@ class RegisterResendView(APIView):
         return _otp_sent_payload(email, code, delivered=delivered)
 
 
-class LoginView(APIView):
+class LoginView(PublicAuthAPIView):
     """FREQ-2 / UC-01: verify email + password and issue a session.
 
     Single-step sign-in — on correct credentials JWT cookies are issued
@@ -213,11 +232,14 @@ class LoginView(APIView):
             )
 
         # Credentials OK — clear the brute-force counter and start the session.
+        if user.tenant_id and not user.tenant.is_active:
+            return Response({"error": {"error_code": "tenant_suspended", "message": "Your organisation is suspended. Contact the platform administrator."}}, status=403)
         reset_failed_attempts(email)
-        return _issue_session(user)
+        record_audit(request=request, actor=user, tenant_id=user.tenant_id, action="login", entity="User", entity_id=user.pk)
+        return _issue_session(user, request)
 
 
-class PasswordResetRequestView(APIView):
+class PasswordResetRequestView(PublicAuthAPIView):
     """Start a forgot-password flow: email a reset code if the account exists.
 
     Always responds with the same ``otp_sent`` envelope regardless of whether
@@ -249,7 +271,7 @@ class PasswordResetRequestView(APIView):
         return _otp_sent_payload(email, code, detail="otp_sent", delivered=delivered)
 
 
-class PasswordResetConfirmView(APIView):
+class PasswordResetConfirmView(PublicAuthAPIView):
     """Finish a forgot-password flow: verify the code and set a new password."""
 
     permission_classes = [AllowAny]
@@ -273,6 +295,10 @@ class PasswordResetConfirmView(APIView):
                            "message": "Your account is unavailable. Please contact your administrator."}},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        from django.contrib.auth.password_validation import validate_password
+        from .passwords import validate_password_history
+        validate_password(serializer.validated_data["new_password"], user=user)
+        validate_password_history(user, serializer.validated_data["new_password"])
         user.set_password(serializer.validated_data["new_password"])
         user.save(update_fields=["password", "updated_at"])
         return Response(
@@ -281,7 +307,7 @@ class PasswordResetConfirmView(APIView):
         )
 
 
-class PasswordResetResendView(APIView):
+class PasswordResetResendView(PublicAuthAPIView):
     """Re-send the password-reset code for an in-progress reset."""
 
     permission_classes = [AllowAny]
@@ -308,7 +334,7 @@ class PasswordResetResendView(APIView):
         return _otp_sent_payload(email, code, detail="otp_sent", delivered=delivered)
 
 
-class TokenRefreshView(APIView):
+class TokenRefreshView(PublicAuthAPIView):
     """FREQ-3: refresh the access token (silent refresh from cookie)."""
 
     permission_classes = [AllowAny]
@@ -359,6 +385,7 @@ class LogoutView(APIView):
             except TokenError:
                 pass  # already invalid/expired — nothing to blacklist
         response = Response(status=status.HTTP_205_RESET_CONTENT)
+        record_audit(request=request, action="logout", entity="User", entity_id=request.user.pk)
         return clear_jwt_cookies(response)
 
 
@@ -369,7 +396,7 @@ class MeView(APIView):
 
     @extend_schema(responses=UserSerializer)
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user, context={"request": request}).data)
 
 
 class ProfileUpdateView(APIView):
@@ -383,7 +410,8 @@ class ProfileUpdateView(APIView):
         serializer = ProfileUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(UserSerializer(request.user).data)
+        record_audit(request=request, action="update", entity="User", entity_id=request.user.pk, details={"fields": list(serializer.validated_data)})
+        return Response(UserSerializer(request.user, context={"request": request}).data)
 
 
 class ChangePasswordView(APIView):
@@ -396,6 +424,7 @@ class ChangePasswordView(APIView):
         serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        record_audit(request=request, action="update", entity="User", entity_id=request.user.pk, details={"password_changed": True})
         return Response({"detail": "Password changed successfully."})
 
 

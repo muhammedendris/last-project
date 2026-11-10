@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/apiClient.js";
+import { fetchCollection } from "../lib/pagination.js";
 
 export function useWorkers(params = {}) {
   return useQuery({
@@ -19,7 +20,7 @@ export function useCreateWorker() {
 export function useAssignments(params = {}) {
   return useQuery({
     queryKey: ["assignments", params],
-    queryFn: async () => (await api.get("/workforce/assignments/", { params })).data,
+    queryFn: () => fetchCollection("/workforce/assignments/", params),
   });
 }
 

@@ -1,5 +1,7 @@
 """Project, Task, Milestone and ProgressUpdate API endpoints."""
-from django_filters.rest_framework import DjangoFilterBackend
+from apps.common.filters import SharedParentFilterBackend
+from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status as http_status
 from rest_framework.decorators import action
@@ -60,10 +62,14 @@ class ProjectViewSet(TenantScopedModelViewSet):
         # Cross-tenant visibility (owner + contractor + consultant tenants).
         return services.visible_projects_for(self.request.user)
 
+    @transaction.atomic
     def perform_create(self, serializer):
         # Enforce the subscription's project quota before creating.
         check_project_quota(self.request.user.tenant)
         instance = serializer.save(tenant_id=self.request.user.tenant_id)
+        if instance.budget_total is not None:
+            from apps.budget.models import BudgetPlan
+            BudgetPlan.objects.create(tenant_id=instance.tenant_id, project=instance, total_amount=instance.budget_total)
         self._audit("create", instance)
 
     @extend_schema(request=TransitionSerializer, responses=ProjectSerializer)
@@ -106,10 +112,14 @@ class ProjectViewSet(TenantScopedModelViewSet):
         certificates are later raised against.
         """
         project = self.get_object()
-        percent = request.data.get("percent_complete")
-        narrative = request.data.get("narrative", "")
+        payload = {**request.data, "project": project.pk}
+        payload.setdefault("report_date", timezone.localdate())
+        serializer = ProgressUpdateSerializer(data=payload, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
         update = services.record_progress(
-            project=project, percent_complete=percent, narrative=narrative, user=request.user
+            project=project, percent_complete=data["percent_complete"], narrative=data.get("narrative", ""),
+            report_date=data["report_date"], user=request.user
         )
         self._audit("update", project)
         return Response(
@@ -120,7 +130,7 @@ class ProjectViewSet(TenantScopedModelViewSet):
 class _ProjectChildViewSet(TenantScopedModelViewSet):
     """Shared base for tenant-isolated entities that hang off a Project."""
 
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [SharedParentFilterBackend]
     filterset_fields = ["project"]
 
     def perform_create(self, serializer):
@@ -187,7 +197,18 @@ class ProgressUpdateViewSet(_ProjectChildViewSet):
         project = serializer.validated_data.get("project")
         if project is not None:
             services.assert_project_visible(self.request.user, project)
-        instance = serializer.save(
-            tenant_id=self.request.user.tenant_id, reported_by=self.request.user
+        instance = services.record_progress(
+            project=project, percent_complete=serializer.validated_data["percent_complete"],
+            report_date=serializer.validated_data["report_date"],
+            narrative=serializer.validated_data.get("narrative", ""), user=self.request.user
         )
+        serializer.instance = instance
         self._audit("create", instance)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        project = Project.all_objects.select_for_update().get(pk=instance.project_id)
+        super().perform_destroy(instance)
+        latest = ProgressUpdate.all_objects.filter(project=project).order_by("-report_date", "-id").first()
+        project.progress_percent = latest.percent_complete if latest else 0
+        project.save()

@@ -24,6 +24,13 @@ def record_movement(*, material, movement_type, quantity, user, project=None, no
     quantity = Decimal(str(quantity))
     if quantity <= 0:
         raise BusinessRuleError(detail="Quantity must be greater than zero.")
+    if movement_type not in MovementType.values:
+        raise BusinessRuleError(detail="Choose stock-in or stock-out.")
+    if movement_type == MovementType.STOCK_OUT and project is None:
+        raise BusinessRuleError(detail="A destination project is required for stock-out.")
+    if project is not None:
+        from apps.projects.services import assert_project_visible
+        assert_project_visible(user, project)
 
     # Lock the row to avoid race conditions on the running balance.
     material = Material.objects.select_for_update().get(pk=material.pk)

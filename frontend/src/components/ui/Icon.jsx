@@ -4,6 +4,12 @@
 // via the `className` (default 1.25rem square).
 
 const ICONS = {
+  arrowLeft: <path d="M20 12H4m6-6-6 6 6 6" />,
+  arrowRight: <path d="M4 12h16m-6-6 6 6-6 6" />,
+  star: <path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 3z" />,
+  chevronRight: <path d="m9 5 7 7-7 7" />,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 11h18" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
   dashboard: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1.5" />

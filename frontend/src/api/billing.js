@@ -29,22 +29,24 @@ export function useSubscribe() {
     // { plan_code, provider } — the Free plan applies at once and returns a
     // subscription; a paid plan returns { checkout_url, tx_ref } to redirect to.
     mutationFn: async (payload) => (await api.post("/tenants/subscribe/", payload)).data,
-    onSuccess: () => {
+    onSuccess: (result) => {
+      // Hosted checkout has not changed the plan yet. Avoid starting requests
+      // while the browser may be navigating away to complete payment.
+      if (result?.checkout_url) return;
       qc.invalidateQueries({ queryKey: ["subscription"] });
       qc.invalidateQueries({ queryKey: ["tenant-usage"] });
     },
   });
 }
 
-// Settles a Chapa payment once the shopper is redirected back to /billing.
-// Chapa also calls the backend's callback_url, but that cannot reach localhost,
-// so in development this is what actually activates the plan.
+// Polls Chapa while its hosted success/receipt page remains open in another tab.
 export function useVerifyChapa() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (txRef) =>
       (await api.post("/tenants/chapa/verify/", { tx_ref: txRef })).data,
-    onSuccess: () => {
+    onSuccess: (transaction) => {
+      if (transaction.status !== "success") return;
       qc.invalidateQueries({ queryKey: ["subscription"] });
       qc.invalidateQueries({ queryKey: ["tenant-usage"] });
     },

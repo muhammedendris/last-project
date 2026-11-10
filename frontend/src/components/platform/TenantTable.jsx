@@ -32,7 +32,7 @@ export default function TenantTable({
   busyId,
 }) {
   return (
-    <div className="card overflow-x-auto p-0">
+    <div className="card table-scroll p-0">
       <table className="min-w-full text-sm">
         <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
           <tr>

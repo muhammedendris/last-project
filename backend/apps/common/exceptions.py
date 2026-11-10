@@ -46,6 +46,11 @@ class WorkflowError(APIException):
     default_code = "workflow_error"
 
 
+class BudgetConfirmationRequired(BusinessRuleError):
+    """An authorized user must explicitly confirm exceeding a budget."""
+    default_code = "budget_confirmation_required"
+
+
 class TenantIsolationError(APIException):
     """An attempt to access data across tenant boundaries was rejected."""
 

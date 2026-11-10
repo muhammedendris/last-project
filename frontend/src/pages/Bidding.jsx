@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { useBids, useCreateBid, useProposals, useSubmitProposal, useAwardBid } from "../api/bidding.js";
+import { useEffect, useState } from "react";
+import { useBids, useCreateBid, useProposals, useSubmitProposal, useAwardBid, useScoreProposal } from "../api/bidding.js";
+import { useConsultants } from "../api/consultants.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { errorMessage } from "../lib/apiClient.js";
 import { ROLES, TENANT_TYPES } from "../utils/roles.js";
@@ -15,7 +16,14 @@ const EMPTY_BID = {
   evaluation_criteria: "",
   estimated_budget: "",
   submission_deadline: "",
+  boq_file: null, spec_file: null, drawing_file: null,
 };
+
+function multipart(values) {
+  const data = new FormData();
+  Object.entries(values).forEach(([key, value]) => { if (value !== null && value !== undefined && value !== "") data.append(key, value); });
+  return data;
+}
 
 export default function Bidding() {
   const { user } = useAuth();
@@ -41,7 +49,7 @@ export default function Bidding() {
     e.preventDefault();
     setError("");
     try {
-      await createBid.mutateAsync(form);
+      await createBid.mutateAsync(multipart({ ...form, submission_deadline: new Date(form.submission_deadline).toISOString() }));
       setForm(EMPTY_BID);
       setNewOpen(false);
     } catch (err) {
@@ -51,7 +59,7 @@ export default function Bidding() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="page-header">
         <div>
           <h1 className="text-2xl font-semibold">Bidding</h1>
           <p className="text-sm text-slate-500">{data?.count ?? 0} bid(s)</p>
@@ -67,7 +75,7 @@ export default function Bidding() {
             ? "Open bids posted by clients will appear here for you to submit proposals."
             : "Post a bid to invite contractors to submit competitive proposals."} />
       ) : (
-        <div className="card overflow-x-auto p-0">
+        <div className="card table-scroll p-0">
           <table className="min-w-full text-sm">
             <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
               <tr>
@@ -102,9 +110,9 @@ export default function Bidding() {
                           View proposals
                         </button>
                       )}
-                      {isContractor && b.status === "open" && (
+                      {isContractor && [ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM].includes(user.role) && b.status === "open" && new Date(b.submission_deadline) > new Date() && (
                         <button className="text-sm font-medium text-brand hover:underline" onClick={() => setSubmitBid(b)}>
-                          Submit proposal
+                          Submit / update proposal
                         </button>
                       )}
                     </div>
@@ -135,6 +143,8 @@ export default function Bidding() {
             </p></div>
           <div><label className="label">Submission deadline *</label>
             <input className="input" type="datetime-local" required value={form.submission_deadline} onChange={setF("submission_deadline")} /></div>
+          {[["boq_file", "Bill of Quantities (required)"], ["spec_file", "Technical specifications (required)"], ["drawing_file", "Supporting drawings (optional)"]].map(([key, label]) => <label key={key} className="block"><span className="label">{label}</span><input className="input" type="file" required={key !== "drawing_file"} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.files?.[0] || null }))} /></label>)}
+          <p className="text-xs text-slate-500">Maximum 10 MB per attachment.</p>
           <button type="submit" className="btn-primary w-full"
             disabled={!form.title || !form.estimated_budget || !form.submission_deadline || createBid.isPending}>
             {createBid.isPending ? <Spinner /> : "Post bid"}
@@ -182,7 +192,7 @@ function BidDetailDrawer({ bid, onClose }) {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Posted by">{bid.owner_name || "—"}</Field>
           <Field label="Deadline">{formatDate(bid.submission_deadline)}</Field>
           <Field label="Estimated budget">
@@ -226,17 +236,23 @@ function BidDetailDrawer({ bid, onClose }) {
 
 function SubmitProposalDrawer({ bid, onClose }) {
   const submit = useSubmitProposal(bid.id);
+  const { data: existingData } = useProposals({ bid: bid.id });
   const [form, setForm] = useState({
     proposed_price: "", completion_schedule: "", technical_narrative: "", team_qualifications: "",
   });
   const [error, setError] = useState("");
+  useEffect(() => {
+    const previous = existingData?.results?.[0];
+    if (previous) setForm({ proposed_price: previous.proposed_price, completion_schedule: previous.completion_schedule,
+      technical_narrative: previous.technical_narrative, team_qualifications: previous.team_qualifications });
+  }, [existingData]);
   const setF = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   async function onSubmit(e) {
     e.preventDefault();
     setError("");
     try {
-      await submit.mutateAsync(form);
+      await submit.mutateAsync(multipart(form));
       onClose();
     } catch (err) {
       setError(errorMessage(err, "Could not submit proposal."));
@@ -260,6 +276,7 @@ function SubmitProposalDrawer({ bid, onClose }) {
           <textarea className="input" rows={3} value={form.technical_narrative} onChange={setF("technical_narrative")} /></div>
         <div><label className="label">Team qualifications</label>
           <textarea className="input" rows={2} value={form.team_qualifications} onChange={setF("team_qualifications")} /></div>
+        <label className="block"><span className="label">Supporting document (up to 10 MB)</span><input className="input" type="file" onChange={(e) => setForm((f) => ({ ...f, supporting_doc: e.target.files?.[0] || null }))} /></label>
         <button type="submit" className="btn-primary w-full" disabled={!form.proposed_price || submit.isPending}>
           {submit.isPending ? <Spinner /> : "Submit proposal"}
         </button>
@@ -269,16 +286,25 @@ function SubmitProposalDrawer({ bid, onClose }) {
 }
 
 function ProposalsDrawer({ bid, onClose, canAward = false }) {
+  const { user } = useAuth();
+  const { data: consultants } = useConsultants();
+  const scoreProposal = useScoreProposal();
+  const [scores, setScores] = useState({});
+  const [selected, setSelected] = useState(null);
+  const [contract, setContract] = useState({ contract_file: null, signed_date: new Date().toISOString().slice(0, 10),
+    project_start_date: new Date().toISOString().slice(0, 10), project_end_date: "", consultant_tenant_id: "" });
   const { data, isLoading } = useProposals({ bid: bid.id });
   const award = useAwardBid(bid.id);
   const [error, setError] = useState("");
   const proposals = data?.results || [];
   const awarded = bid.status === "awarded";
+  const canEvaluate = !awarded && bid.status !== "cancelled" && new Date(bid.submission_deadline) <= new Date();
 
-  async function onAward(proposal) {
+  async function onAward(event) {
+    event.preventDefault();
     setError("");
     try {
-      await award.mutateAsync({ proposal_id: proposal.id, contract_value: proposal.proposed_price });
+      await award.mutateAsync(multipart({ ...contract, proposal_id: selected.id, contract_value: selected.proposed_price }));
       onClose();
     } catch (err) {
       setError(errorMessage(err, "Could not award bid."));
@@ -296,7 +322,7 @@ function ProposalsDrawer({ bid, onClose, canAward = false }) {
         <div className="space-y-3">
           {proposals.map((p) => (
             <div key={p.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-              <div className="flex items-center justify-between">
+              <div className="page-header">
                 <span className="font-medium">{p.contractor_name}</span>
                 <Badge status={p.status} label={p.status_display} />
               </div>
@@ -305,15 +331,26 @@ function ProposalsDrawer({ bid, onClose, canAward = false }) {
                 {p.completion_schedule ? ` · ${p.completion_schedule}` : ""}
               </div>
               {p.technical_narrative && <p className="mt-1 text-xs text-slate-500">{p.technical_narrative}</p>}
-              {!awarded && canAward && (
-                <button className="btn-primary mt-3 w-full" disabled={award.isPending} onClick={() => onAward(p)}>
-                  {award.isPending ? <Spinner /> : "Award to this contractor"}
+              {p.team_qualifications && <p className="mt-2 text-xs text-slate-500">Qualifications: {p.team_qualifications}</p>}
+              {p.supporting_doc && <a className="mt-2 block text-sm text-brand" href={p.supporting_doc} target="_blank" rel="noreferrer">Supporting document</a>}
+              <p className="mt-2 text-sm">Evaluation score: {p.score ?? "Not scored"}</p>
+              {canEvaluate && [ROLES.CLIENT_ADMIN, ROLES.PROCUREMENT_MANAGER].includes(user.role) && <form className="mt-3 flex items-end gap-2" onSubmit={async (e) => { e.preventDefault(); setError(""); try { await scoreProposal.mutateAsync({ id: p.id, score: scores[p.id] ?? p.score }); } catch (err) { setError(errorMessage(err)); } }}><label className="min-w-0 flex-1"><span className="label">Score (0–100)</span><input className="input" type="number" min="0" max="100" step="0.01" required value={scores[p.id] ?? p.score ?? ""} onChange={(e) => setScores({ ...scores, [p.id]: e.target.value })} /></label><button className="btn-ghost" disabled={scoreProposal.isPending}>Save score</button></form>}
+              {canEvaluate && canAward && (
+                <button className="btn-primary mt-3 w-full" disabled={award.isPending} onClick={() => setSelected(p)}>
+                  Select contractor
                 </button>
               )}
             </div>
           ))}
         </div>
       )}
+      {!canEvaluate && !awarded && <p className="mt-4 text-sm text-slate-500">Evaluation and award become available after the submission deadline.</p>}
+      {selected && <form onSubmit={onAward} className="mt-5 space-y-4 border-t border-slate-200 pt-4 dark:border-slate-700"><h3 className="font-semibold">Award to {selected.contractor_name}</h3>
+        <label className="block"><span className="label">Signed contract (required, up to 10 MB)</span><input className="input" type="file" required onChange={(e) => setContract({ ...contract, contract_file: e.target.files?.[0] || null })} /></label>
+        {[["signed_date", "Date signed"], ["project_start_date", "Project start"], ["project_end_date", "Project end"]].map(([key, label]) => <label key={key} className="block"><span className="label">{label}</span><input className="input" type="date" required min={key === "project_end_date" ? contract.project_start_date : undefined} value={contract[key]} onChange={(e) => setContract({ ...contract, [key]: e.target.value })} /></label>)}
+        <label className="block"><span className="label">Supervising consultant</span><select className="input" value={contract.consultant_tenant_id} onChange={(e) => setContract({ ...contract, consultant_tenant_id: e.target.value })}><option value="">Assign later</option>{(consultants?.results || []).map((tenant) => <option key={tenant.tenant_id} value={tenant.tenant_id}>{tenant.name}</option>)}</select></label>
+        <button className="btn-primary w-full" disabled={award.isPending}>{award.isPending ? "Activating project..." : "Upload contract and activate project"}</button>
+      </form>}
     </Drawer>
   );
 }

@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "../context/AuthContext.jsx";
+import { ROLES } from "../utils/roles.js";
+import BudgetPlanner from "../components/projects/BudgetPlanner.jsx";
 import { useProjects } from "../api/projects.js";
 import { useExpenses, useCreateExpense, useBudgetPlans } from "../api/budget.js";
 import { errorMessage } from "../lib/apiClient.js";
@@ -16,11 +20,11 @@ function BudgetSummary({ plan }) {
   const overish = pct >= (plan.alert_threshold_percent ?? 90);
   return (
     <div className="card">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Budget summary</h3>
         <span className={`text-sm font-medium ${overish ? "text-status-atrisk" : "text-status-healthy"}`}>{pct}% used</span>
       </div>
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[["Planned", plan.total_amount], ["Spent", plan.total_spent], ["Remaining", plan.total_remaining]].map(([l, v]) => (
           <div key={l}>
             <div className="text-xs text-slate-400">{l}</div>
@@ -38,7 +42,7 @@ function BudgetSummary({ plan }) {
               ? Math.min(100, Math.round((Number(c.actual_spent) / Number(c.planned_amount)) * 100)) : 0;
             return (
               <div key={c.id}>
-                <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                <div className="mb-1 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <span>{c.name}</span>
                   <span>{formatCurrency(c.actual_spent)} / {formatCurrency(c.planned_amount)}</span>
                 </div>
@@ -55,15 +59,19 @@ function BudgetSummary({ plan }) {
 }
 
 export default function Expenses() {
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  const canPlan = [ROLES.CLIENT_ADMIN, ROLES.FINANCE_CONTROLLER, ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM].includes(user?.role);
+  const canExpense = canPlan || user?.role === ROLES.SITE_ENGINEER;
   const { data: projects } = useProjects();
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState({ ...EMPTY, project: params.get("project") || "" });
   const { data: expenses, isLoading } = useExpenses(form.project ? { project: form.project } : {});
   const { data: plansData } = useBudgetPlans(form.project ? { project: form.project } : {});
   const createExpense = useCreateExpense();
   const [error, setError] = useState("");
   const [confirmOver, setConfirmOver] = useState(false);
 
-  const plan = (plansData?.results || [])[0] || null;
+  const plan = (plansData?.results || []).find((plan) => String(plan.project) === String(form.project)) || null;
   const categories = plan?.categories || [];
 
   const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -99,7 +107,7 @@ export default function Expenses() {
       setConfirmOver(false);
     } catch (err) {
       const code = err?.response?.data?.error?.error_code;
-      if (code === "business_rule_error" && !force) {
+      if (code === "budget_confirmation_required" && !force) {
         setConfirmOver(true);
       }
       setError(errorMessage(err, "Could not record expense."));
@@ -119,11 +127,12 @@ export default function Expenses() {
       </div>
 
       {form.project && plan && <BudgetSummary plan={plan} />}
+      {canPlan && form.project && projectList.find((p) => String(p.id) === String(form.project))?.tenant === user.tenant && <BudgetPlanner project={projectList.find((p) => String(p.id) === String(form.project))} plan={plan} />}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* Record form */}
-        <div className="card lg:col-span-1">
-          <h3 className="mb-3 font-semibold">Record expense</h3>
+        <div className="card xl:col-span-1">
+          <h3 className="mb-3 font-semibold">{canExpense ? "Record expense" : "Filter expenses"}</h3>
           {error && <div className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{error}</div>}
           <form onSubmit={onSubmit} className="space-y-3">
             <div>
@@ -133,6 +142,7 @@ export default function Expenses() {
                 {projectList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </div>
+            {canExpense && <>
             <div>
               <label className="label">Category</label>
               <select className="input" value={form.category} onChange={update("category")} disabled={!categories.length}>
@@ -172,11 +182,12 @@ export default function Expenses() {
                 {createExpense.isPending ? <Spinner /> : "Record expense"}
               </button>
             )}
+            </>}
           </form>
         </div>
 
         {/* List */}
-        <div className="card lg:col-span-2 overflow-x-auto">
+        <div className="card table-scroll xl:col-span-2">
           <h3 className="mb-3 font-semibold">{form.project ? "Project expenses" : "All recent expenses"}</h3>
           {isLoading ? (
             <div className="flex h-32 items-center justify-center text-brand"><Spinner /></div>

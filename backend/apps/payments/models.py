@@ -46,6 +46,7 @@ class PaymentCertificate(TenantAwareModel):
     period_description = models.CharField(max_length=255, blank=True)
     # Claimed work items: list of {description, quantity, unit, rate, amount}.
     work_items = models.JSONField(default=list, blank=True)
+    approved_work_items = models.JSONField(default=list, blank=True)
     claimed_amount = models.DecimalField(max_digits=14, decimal_places=2)
     approved_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
 

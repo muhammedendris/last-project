@@ -57,4 +57,6 @@ class TenantAwareModel(TimeStampedModel):
                 self.tenant_id = current
         # Bump the optimistic-concurrency version on every persisted change.
         self.row_version = (self.row_version or 0) + 1
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"row_version"}
         super().save(*args, **kwargs)

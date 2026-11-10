@@ -98,6 +98,7 @@ class PaymentCertificateViewSet(viewsets.ReadOnlyModelViewSet):
             approve=data["approve"],
             notes=data["notes"],
             approved_amount=data.get("approved_amount"),
+            approved_quantities=data.get("approved_quantities"),
         )
         return Response(PaymentCertificateSerializer(certificate).data)
 
@@ -135,5 +136,7 @@ class PaymentCertificateViewSet(viewsets.ReadOnlyModelViewSet):
         certificate = services.record_payment(
             certificate=certificate, user=request.user,
             notes=serializer.validated_data["notes"],
+            method=serializer.validated_data["method"], reference=serializer.validated_data["reference"],
+            force=serializer.validated_data["force"],
         )
         return Response(PaymentCertificateSerializer(certificate).data)

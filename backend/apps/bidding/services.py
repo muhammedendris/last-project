@@ -19,6 +19,12 @@ from .constants import BidStatus, ProposalStatus
 from .models import Bid, BidProposal, Contract
 
 
+def require_subscription(user):
+    from apps.tenants.services import get_or_create_subscription
+    if not user.tenant or not user.tenant.is_active or not get_or_create_subscription(user.tenant).is_active:
+        raise BusinessRuleError(detail="An active organisation subscription is required for bidding.")
+
+
 # --- Visibility -----------------------------------------------------------
 def visible_bids_for(user):
     """Return the queryset of bids visible to the user's tenant."""
@@ -61,12 +67,15 @@ def submit_proposal(*, bid, user, data):
     """Create or update the contractor's proposal for an open bid (UC-14)."""
     if user.tenant.tenant_type != TenantType.CONTRACTOR:
         raise TenantIsolationError(detail="Only contractor tenants may submit proposals.")
+    require_subscription(user)
+    bid = Bid.all_objects.select_for_update().get(pk=bid.pk)
     if bid.status != BidStatus.OPEN:
         raise WorkflowError(detail="This bid is not open for proposals.")
-    if bid.submission_deadline < timezone.now():
+    if bid.submission_deadline <= timezone.now():
         raise WorkflowError(detail="The submission deadline for this bid has passed.")
 
     # UC-14 A2: one proposal per contractor — update the existing one if present.
+    previous = BidProposal.all_objects.filter(bid=bid, tenant_id=user.tenant_id).first()
     proposal, _created = BidProposal.all_objects.update_or_create(
         bid=bid,
         tenant_id=user.tenant_id,
@@ -75,7 +84,7 @@ def submit_proposal(*, bid, user, data):
             "completion_schedule": data.get("completion_schedule", ""),
             "technical_narrative": data.get("technical_narrative", ""),
             "team_qualifications": data.get("team_qualifications", ""),
-            "supporting_doc": data.get("supporting_doc"),
+            "supporting_doc": data.get("supporting_doc", getattr(previous, "supporting_doc", None)),
             "submitted_by": user,
             "status": ProposalStatus.SUBMITTED,
         },
@@ -86,7 +95,7 @@ def submit_proposal(*, bid, user, data):
 # --- Award (bid → active project) -----------------------------------------
 @transaction.atomic
 def award_bid(*, bid, proposal_id, contract_file=None, contract_value=None,
-              consultant_tenant_id=None, signed_date=None, user):
+              consultant_tenant_id=None, signed_date=None, user, project_start_date=None, project_end_date=None):
     """Award a bid to the winning proposal and instantiate the active Project.
 
     This is the system event (contract upload) that converts a Bid into an
@@ -96,26 +105,49 @@ def award_bid(*, bid, proposal_id, contract_file=None, contract_value=None,
     from apps.budget.models import BudgetPlan
     from apps.notifications.services import notify
     from apps.projects.models import Project
+    from apps.tenants.models import Tenant
+    from apps.tenants.services import check_project_quota
+    require_subscription(user)
+    bid = Bid.all_objects.select_for_update().get(pk=bid.pk)
 
     if bid.tenant_id != user.tenant_id and not getattr(user, "is_super_admin", False):
         raise TenantIsolationError(detail="You can only award your own bids.")
-    if bid.status == BidStatus.AWARDED:
-        raise WorkflowError(detail="This bid has already been awarded.")
+    if bid.status not in {BidStatus.OPEN, BidStatus.UNDER_EVALUATION}:
+        raise WorkflowError(detail="Only an open or evaluated bid may be awarded.")
+    if bid.submission_deadline > timezone.now():
+        raise WorkflowError(detail="Wait until the submission deadline before selecting a winner.")
+    if not contract_file:
+        raise BusinessRuleError(detail="Upload the signed contract before activating the project.")
+    from apps.common.validators import validate_upload_size
+    validate_upload_size(contract_file)
+    if consultant_tenant_id is not None and not Tenant.objects.filter(pk=consultant_tenant_id, tenant_type=TenantType.CONSULTANT, is_active=True).exists():
+        raise BusinessRuleError(detail="Choose an active consultant organisation.")
+    tenant = Tenant.objects.select_for_update().get(pk=bid.tenant_id)
+    check_project_quota(tenant)
 
     proposal = BidProposal.all_objects.filter(pk=proposal_id, bid=bid).first()
     if proposal is None:
         raise BusinessRuleError(detail="The selected proposal does not belong to this bid.")
 
     value = contract_value if contract_value is not None else proposal.proposed_price
+    if value < 0:
+        raise BusinessRuleError(detail="Contract value cannot be negative.")
+    start = project_start_date or timezone.localdate()
+    end = project_end_date or start
+    if end < start:
+        raise BusinessRuleError(detail="Project end date must be on or after its start date.")
+    name = bid.title
+    if Project.all_objects.filter(tenant_id=bid.tenant_id, name=name).exists():
+        name = f"{name[:180]} (Bid {bid.pk})"
 
     # 1. Create the active project owned by the client tenant.
     project = Project.objects.create(
         tenant_id=bid.tenant_id,
-        name=bid.title,
+        name=name,
         description=bid.scope_summary,
-        start_date=timezone.now().date(),
-        end_date=timezone.now().date(),
-        status="planned",
+        start_date=start,
+        end_date=end,
+        status="in_progress",
         contractor_tenant_id=proposal.tenant_id,
         consultant_tenant_id=consultant_tenant_id,
         budget_total=value,
@@ -138,8 +170,9 @@ def award_bid(*, bid, proposal_id, contract_file=None, contract_value=None,
     )
 
     # 4. Update statuses: bid awarded, winner won, others lost.
-    bid.status = BidStatus.AWARDED
-    bid.save()
+    if bid.status == BidStatus.OPEN:
+        bid.transition_to(BidStatus.UNDER_EVALUATION)
+    bid.transition_to(BidStatus.AWARDED)
     proposal.status = ProposalStatus.WON
     proposal.save()
     BidProposal.all_objects.filter(bid=bid).exclude(pk=proposal.pk).update(

@@ -1,11 +1,12 @@
 from rest_framework import serializers
 
 from apps.common.validators import validate_upload_size
+from apps.common.serializers import TenantModelSerializer
 
 from .models import Document
 
 
-class DocumentSerializer(serializers.ModelSerializer):
+class DocumentSerializer(TenantModelSerializer):
     uploaded_by_name = serializers.CharField(
         source="uploaded_by.full_name", read_only=True, default=None
     )

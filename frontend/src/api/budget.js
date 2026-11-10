@@ -31,3 +31,12 @@ export function useCreateExpense() {
     },
   });
 }
+
+export function useBudgetMutation(resource, action = "save") {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: async ({ id, ...payload }) => {
+    const path = `/budget/${resource}/${id ? `${id}/` : ""}`;
+    if (action === "approve") return (await api.post(`${path}approve/`)).data;
+    return (await (id ? api.patch(path, payload) : api.post(path, payload))).data;
+  }, onSuccess: () => { ["budget-plans", "project", "projects", "dashboard"].forEach((key) => qc.invalidateQueries({ queryKey: [key] })); } });
+}

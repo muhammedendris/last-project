@@ -33,7 +33,7 @@ export default function Workforce() {
       <div className="flex gap-1 border-b border-slate-200 dark:border-slate-700">
         {[["workers", "Workers"], ["attendance", "Attendance"]].map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+            className={`-mb-px min-h-11 border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
               tab === key ? "border-brand text-brand" : "border-transparent text-slate-500 hover:text-slate-700"
             }`}>
             {label}
@@ -92,7 +92,7 @@ function WorkersTab({ canWrite }) {
   return (
     <div className="space-y-4">
       {canWrite && (
-        <div className="flex justify-end">
+        <div className="page-actions sm:justify-end">
           <button className="btn-primary" onClick={() => setAddOpen(true)}>+ New Worker</button>
         </div>
       )}
@@ -102,7 +102,7 @@ function WorkersTab({ canWrite }) {
       ) : workers.length === 0 ? (
         <EmptyState title="No workers yet" message="Add workers to your roster to assign them to projects and track attendance." />
       ) : (
-        <div className="card overflow-x-auto p-0">
+        <div className="card table-scroll p-0">
           <table className="min-w-full text-sm">
             <thead className="border-b border-slate-100 text-left text-slate-500 dark:border-slate-700">
               <tr>
@@ -236,15 +236,15 @@ function AttendanceTab({ canWrite }) {
       ) : (
         <div className="divide-y divide-slate-100 dark:divide-slate-700">
           {workers.map((w) => (
-            <div key={w.id} className="flex items-center justify-between gap-3 py-2">
+            <div key={w.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <span className="text-sm font-medium">{w.full_name}</span>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 {STATUSES.map((s) => {
                   const active = (marks[w.id] || "present") === s.value;
                   return (
                     <button key={s.value} type="button"
                       onClick={() => setMarks((m) => ({ ...m, [w.id]: s.value }))}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`min-h-11 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                         active ? "bg-brand text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300"
                       }`}>
                       {s.label}

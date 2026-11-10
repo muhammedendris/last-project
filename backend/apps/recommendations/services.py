@@ -19,13 +19,16 @@ Every rule returns a card via ``_rec()``; the SPA renders them generically.
 """
 from datetime import timedelta
 
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, F, Q, Sum
 from django.utils import timezone
 
 from apps.materials.models import Material, MaterialMovement, MovementType
+from apps.projects.services import get_visible_project_or_raise, visible_projects_for
+from apps.projects.constants import ProjectStatus
 from apps.tenants.services import get_usage
 
 from . import ai, similarity
+from .phase1 import RecommendationService
 from .constants import (
     BUDGET_VARIANCE_BAND,
     DEFAULT_OVERSPEND_ALERT_PERCENT,
@@ -52,6 +55,12 @@ def _rec(rec_type, title, message, severity="info", link="", data=None):
     if data:
         card["data"] = data
     return card
+
+
+def _owned(model, user):
+    """Scope operational data to the caller even outside an HTTP request."""
+    tenant_id = getattr(user, "tenant_id", None)
+    return model.all_objects.filter(tenant_id=tenant_id) if tenant_id else model.all_objects.none()
 
 
 # --------------------------------------------------------------------------
@@ -89,7 +98,7 @@ def budget_reference(user, *, budget=None, location="", start_date=None, end_dat
             "comparables": comparable["projects"],
         }
     else:
-        history = similarity.historical_projects(user)
+        history = similarity.historical_projects(user).filter(budget_total__gt=0)
         if exclude_project is not None:
             history = history.exclude(pk=exclude_project)
         aggregate = history.aggregate(avg=Avg("budget_total"), n=Count("id"))
@@ -162,7 +171,11 @@ def overspend_warning(user, project=None):
     """
     from apps.budget.models import BudgetPlan
 
-    plans = BudgetPlan.objects.select_related("project")
+    plans = _owned(BudgetPlan, user).filter(
+        project__in=visible_projects_for(user).filter(status__in=RecommendationService.ACTIVE_PROJECT_STATUSES),
+    ).select_related("project").annotate(
+        recommendation_spent=Sum("project__expenses__amount", filter=Q(project__expenses__tenant_id=user.tenant_id)),
+    )
     if project is not None:
         plans = plans.filter(project_id=project)
 
@@ -170,7 +183,7 @@ def overspend_warning(user, project=None):
     for plan in plans:
         if not plan.total_amount:
             continue
-        spent = float(plan.total_spent or 0)
+        spent = float(plan.recommendation_spent or 0)
         total = float(plan.total_amount)
         if total <= 0:
             continue
@@ -179,7 +192,7 @@ def overspend_warning(user, project=None):
         if consumed < threshold:
             continue
 
-        overrun = consumed >= 100
+        overrun = consumed > 100
         cards.append(
             _rec(
                 RecommendationType.BUDGET,
@@ -199,6 +212,7 @@ def overspend_warning(user, project=None):
                 link=f"/projects/{plan.project_id}",
                 data={
                     "project_id": plan.project_id,
+                    "project_name": plan.project.name,
                     "spent": round(spent, 2),
                     "budget": round(total, 2),
                     "consumed_percent": round(consumed, 2),
@@ -218,10 +232,10 @@ def overspend_warning(user, project=None):
 
 def material_reorder(user, project=None):
     """Recommend reordering materials that have dropped below threshold."""
-    low = Material.objects.filter(balance__lt=F("min_threshold"))
+    low = _owned(Material, user).filter(balance__lt=F("min_threshold"))
     if project is not None:
         # Only materials this project has actually drawn on.
-        low = low.filter(movements__project_id=project).distinct()
+        low = low.filter(movements__project_id=project, movements__tenant_id=user.tenant_id).distinct()
 
     recs = []
     for material in low:
@@ -236,10 +250,11 @@ def material_reorder(user, project=None):
                 f"Stock is {material.balance:g} {material.unit}, below the "
                 f"threshold of {material.min_threshold:g}. Suggested order: "
                 f"{suggested:g} {material.unit}{price_hint}.",
-                severity="warning",
+                severity="critical" if material.balance <= 0 else "warning",
                 link="/materials",
                 data={
                     "material_id": material.id,
+                    "project_id": project,
                     "balance": float(material.balance),
                     "min_threshold": float(material.min_threshold),
                     "suggested_quantity": float(suggested),
@@ -268,12 +283,17 @@ def supplier_preference(user, project=None):
     Emits nothing until real purchase history exists — silence is preferable to
     a procurement recommendation drawn from one data point.
     """
-    purchases = MaterialMovement.objects.filter(
+    purchases = _owned(MaterialMovement, user).filter(
         movement_type=MovementType.STOCK_IN,
-        unit_cost__isnull=False,
+        unit_cost__gt=0,
+        quantity__gt=0,
+        material__tenant_id=user.tenant_id,
     ).exclude(supplier="")
     if project is not None:
-        purchases = purchases.filter(project_id=project)
+        # Stock-in normally has no project; use purchase history for materials
+        # issued to this project, including purchases into the central store.
+        material_ids = _owned(MaterialMovement, user).filter(project_id=project).values("material_id")
+        purchases = purchases.filter(material_id__in=material_ids)
 
     grouped = (
         purchases.values("material_id", "material__name", "material__unit", "supplier")
@@ -316,6 +336,7 @@ def supplier_preference(user, project=None):
                 link="/materials",
                 data={
                     "material_id": best["material_id"],
+                    "project_id": project,
                     "supplier": best["supplier"],
                     "supplier_avg_cost": round(best_avg, 2),
                     "overall_avg_cost": round(overall_avg, 2),
@@ -343,18 +364,19 @@ def supplier_preference(user, project=None):
 # --------------------------------------------------------------------------
 
 
-def _understaffed_project(user):
+def _understaffed_project(user, project=None):
     """The active project carrying the fewest workers — the reassignment target."""
     from apps.projects.constants import ProjectStatus
-    from apps.projects.models import Project
-
+    projects = visible_projects_for(user)
+    if project is not None:
+        projects = projects.filter(pk=project)
     return (
-        Project.objects.filter(
+        projects.filter(
             status__in=[ProjectStatus.PLANNED, ProjectStatus.IN_PROGRESS]
         )
         .annotate(
             worker_count=Count(
-                "worker_assignments", filter=Q(worker_assignments__is_active=True)
+                "worker_assignments", filter=Q(worker_assignments__is_active=True, worker_assignments__tenant_id=user.tenant_id)
             )
         )
         .order_by("worker_count", "id")
@@ -364,17 +386,20 @@ def _understaffed_project(user):
 
 def workforce_balance(user, project=None):
     """Surface idle and underutilized workers, naming where to move them."""
-    from apps.workforce.models import AttendanceStatus, Worker
+    from apps.workforce.models import AttendanceStatus, ProjectAssignment, Worker
 
     cards = []
-    target = _understaffed_project(user)
+    target = _understaffed_project(user, project)
     target_hint = f" Consider assigning them to '{target.name}'." if target else ""
 
-    idle = Worker.objects.filter(is_active=True).exclude(
-        assignments__is_active=True
-    ).distinct()
+    today = timezone.localdate()
+    assignments = _owned(ProjectAssignment, user).filter(
+        is_active=True, assigned_date__lte=today,
+        project__in=visible_projects_for(user).filter(status__in=RecommendationService.ACTIVE_PROJECT_STATUSES),
+    )
+    idle = _owned(Worker, user).filter(is_active=True).exclude(pk__in=assignments.values("worker_id"))
     if project is not None:
-        idle = Worker.objects.none()
+        idle = idle.none()
 
     idle_count = idle.count()
     if idle_count:
@@ -396,13 +421,17 @@ def workforce_balance(user, project=None):
         )
 
     # Underutilized: assigned, but attended less than half the trailing week.
-    window_start = timezone.localdate() - timedelta(days=UTILIZATION_WINDOW_DAYS)
-    attended = Q(attendance__date__gte=window_start) & Q(
+    window_start = today - timedelta(days=UTILIZATION_WINDOW_DAYS - 1)
+    attended = Q(attendance__date__range=(window_start, today), attendance__tenant_id=user.tenant_id) & Q(
         attendance__status__in=[AttendanceStatus.PRESENT, AttendanceStatus.LATE]
     )
-    assigned = Worker.objects.filter(is_active=True, assignments__is_active=True)
+    # Only evaluate workers assigned for the whole window. A newly assigned
+    # worker with no attendance history is not evidence of underutilization.
+    assignments = assignments.filter(assigned_date__lte=window_start)
     if project is not None:
-        assigned = assigned.filter(assignments__project_id=project)
+        assignments = assignments.filter(project_id=project)
+        attended &= Q(attendance__project_id=project)
+    assigned = _owned(Worker, user).filter(is_active=True, pk__in=assignments.values("worker_id"))
 
     underutilized = [
         worker
@@ -410,9 +439,11 @@ def workforce_balance(user, project=None):
             # distinct=True: filtering on ``assignments`` joins that table, so a
             # worker on two active projects would otherwise have every
             # attendance row counted once per assignment and look fully utilized.
-            days_present=Count("attendance", filter=attended, distinct=True)
+            days_present=Count("attendance__date", filter=attended, distinct=True),
+            recorded_days=Count("attendance__date", filter=Q(attendance__date__range=(window_start, today), attendance__tenant_id=user.tenant_id) & (Q(attendance__project_id=project) if project is not None else Q()), distinct=True),
         ).distinct()
-        if worker.days_present / UTILIZATION_WINDOW_DAYS < UTILIZATION_FLOOR
+        if worker.recorded_days >= UTILIZATION_WINDOW_DAYS
+        and worker.days_present / UTILIZATION_WINDOW_DAYS < UTILIZATION_FLOOR
     ]
     if underutilized:
         names = ", ".join(w.full_name for w in underutilized[:3])
@@ -422,7 +453,7 @@ def workforce_balance(user, project=None):
                 "Underutilized this week",
                 f"{len(underutilized)} assigned worker(s) attended under "
                 f"{UTILIZATION_FLOOR:.0%} of the last {UTILIZATION_WINDOW_DAYS} days "
-                f"({names}{'…' if len(underutilized) > 3 else ''}).{target_hint}",
+                f"({names}{'…' if len(underutilized) > 3 else ''}). Review attendance and assignments before reallocating work.",
                 link="/workforce",
                 data={
                     "underutilized_count": len(underutilized),
@@ -471,7 +502,7 @@ def quota_nudge(user):
 # --------------------------------------------------------------------------
 
 
-def recommendations_for(user, *, rec_type=None, project=None):
+def recommendations_for(user, *, rec_type=None, project=None, include_ai=True, limit=MAX_CARDS):
     """Aggregate recommendations for the user's tenant.
 
     ``rec_type`` narrows to a single card type; ``project`` scopes the
@@ -479,14 +510,23 @@ def recommendations_for(user, *, rec_type=None, project=None):
     (see ``ai.generate_ai_insights``), followed by the deterministic cards.
     AI failures degrade silently to rule-based only.
     """
+    if not getattr(user, "tenant_id", None):
+        return []
+    selected_project = get_visible_project_or_raise(user, project) if project is not None else None
     cards = []
 
-    if rec_type in (None, RecommendationType.AI) and project is None:
+    if include_ai and rec_type in (None, RecommendationType.AI) and project is None:
         cards.extend(ai.generate_ai_insights(user))
 
     if rec_type in (None, RecommendationType.BUDGET):
-        reference = budget_reference(user, exclude_project=project)
+        reference = budget_reference(user, exclude_project=project, **({
+            "budget": selected_project.budget_total, "location": selected_project.location,
+            "start_date": selected_project.start_date, "end_date": selected_project.end_date,
+        } if selected_project else {}))
         if reference:
+            if selected_project:
+                reference["link"] = f"/projects/{project}"
+                reference["data"].update(project_id=project, project_name=selected_project.name)
             cards.append(reference)
         cards.extend(overspend_warning(user, project=project))
 
@@ -504,4 +544,19 @@ def recommendations_for(user, *, rec_type=None, project=None):
     if rec_type in (None, RecommendationType.MATERIAL):
         cards.extend(material_reorder(user, project=project))
 
-    return cards[:MAX_CARDS]
+    # Category overspend and rest-day alerts must also reach the dashboard.
+    extra_types = {RecommendationType.BUDGET, RecommendationType.WORKFORCE}
+    if rec_type is not None:
+        extra_types &= {rec_type}
+    if extra_types:
+        cards.extend(RecommendationService(user, project_id=project).generate(types=extra_types))
+
+    priority = {"critical": 0, "warning": 1, "info": 2}
+    cards.sort(key=lambda card: (priority.get(card["severity"], 2), card["type"], card["title"], str(card.get("data", {}))))
+    for card in cards:
+        data = card.get("data", {})
+        card["id"] = ":".join(str(value) for value in (
+            card["type"], card["title"], data.get("project_id", ""),
+            data.get("category_id", ""), data.get("material_id", ""), data.get("worker_id", ""),
+        ))
+    return cards if limit is None else cards[:limit]

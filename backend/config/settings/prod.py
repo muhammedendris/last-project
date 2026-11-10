@@ -1,6 +1,6 @@
 """Production settings — hardened security, JSON-only API."""
 from .base import *  # noqa: F401,F403
-from .base import REST_FRAMEWORK, env
+from .base import REST_FRAMEWORK
 
 DEBUG = False
 
@@ -23,10 +23,4 @@ X_FRAME_OPTIONS = "DENY"
 # JWT cookies must be Secure over HTTPS.
 JWT_COOKIE_SECURE = True
 
-# Email via SMTP in production.
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = env("EMAIL_HOST", default="localhost")
-EMAIL_PORT = env.int("EMAIL_PORT", default=587)
-EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
-EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
-EMAIL_USE_TLS = True
+# SMTP settings (including SSL/TLS and timeout) are inherited from base.

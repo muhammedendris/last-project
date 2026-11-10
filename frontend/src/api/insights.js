@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/apiClient.js";
+import { fetchCollection } from "../lib/pagination.js";
 
 export function useDashboard() {
   return useQuery({
@@ -8,15 +9,27 @@ export function useDashboard() {
   });
 }
 
-export function useRecommendations({ type, project } = {}) {
+export function useRecommendations({ type, project, severity, limit = 12, offset = 0 } = {}) {
   return useQuery({
-    queryKey: ["recommendations", type ?? null, project ?? null],
-    queryFn: async () => {
-      const params = {};
+    queryKey: ["recommendations", type ?? null, project ?? null, severity ?? null, limit, offset],
+    refetchOnWindowFocus: true,
+    refetchInterval: type === "ai" ? false : 60_000,
+    queryFn: async ({ signal }) => {
+      // Optional provider calls have their own filter so they never delay
+      // operational alerts on the dashboard or project page.
+      const params = { include_ai: type === "ai", limit, offset };
       if (type) params.type = type;
       if (project) params.project = project;
-      return (await api.get("/recommendations/", { params })).data;
+      if (severity) params.severity = severity;
+      return (await api.get("/recommendations/", { params, signal })).data;
     },
+  });
+}
+
+export function useRecommendationProjects() {
+  return useQuery({
+    queryKey: ["projects", "recommendation-options"],
+    queryFn: async () => (await fetchCollection("/projects/", { ordering: "name" })).results,
   });
 }
 

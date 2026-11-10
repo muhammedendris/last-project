@@ -15,6 +15,7 @@ from apps.common.enums import TenantType
 from apps.common.exceptions import BusinessRuleError, TenantIsolationError
 from apps.common.tenant_context import bypass_tenant_scope
 
+from .constants import ProjectStatus
 from .models import Project
 
 
@@ -30,7 +31,7 @@ def visible_projects_for(user):
         Q(tenant_id=tenant_id)
         | Q(contractor_tenant_id=tenant_id)
         | Q(consultant_tenant_id=tenant_id)
-    ).distinct()
+    )
 
 
 def assert_project_visible(user, project):
@@ -81,9 +82,14 @@ def assign_consultant(*, project, consultant_tenant_id, user):
         raise TenantIsolationError(
             detail="Only the Client that owns this project may appoint its consultant."
         )
-    if not project.is_open:
+    if project.status not in {
+        ProjectStatus.CREATED,
+        ProjectStatus.PLANNED,
+        ProjectStatus.IN_PROGRESS,
+        ProjectStatus.ON_HOLD,
+    }:
         raise BusinessRuleError(
-            detail="A closed or cancelled project's consultant cannot be changed."
+            detail="Consultants can only be assigned to an active project."
         )
 
     previous_id = project.consultant_tenant_id
@@ -139,18 +145,27 @@ def assign_consultant(*, project, consultant_tenant_id, user):
     return project
 
 
-def record_progress(*, project, percent_complete, narrative, user):
+@transaction.atomic
+def record_progress(*, project, percent_complete, narrative, user, report_date=None):
     """Create a ProgressUpdate and denormalise the latest % onto the project."""
     from .models import ProgressUpdate
+    from decimal import Decimal
+
+    assert_project_visible(user, project)
+    percent_complete = Decimal(str(percent_complete))
+    if not percent_complete.is_finite() or not 0 <= percent_complete <= 100:
+        raise BusinessRuleError(detail="Progress must be between 0 and 100 percent.")
+    project = Project.all_objects.select_for_update().get(pk=project.pk)
 
     update = ProgressUpdate.objects.create(
         tenant_id=user.tenant_id,
         project=project,
-        report_date=timezone.now().date(),
+        report_date=report_date or timezone.localdate(),
         percent_complete=percent_complete,
         narrative=narrative,
         reported_by=user,
     )
-    project.progress_percent = percent_complete
+    latest = ProgressUpdate.all_objects.filter(project=project).order_by("-report_date", "-id").first()
+    project.progress_percent = latest.percent_complete
     project.save()
     return update

@@ -19,12 +19,15 @@ import TenantTable from "../components/platform/TenantTable.jsx";
 import Drawer from "../components/ui/Drawer.jsx";
 import EmptyState from "../components/ui/EmptyState.jsx";
 import Spinner from "../components/ui/Spinner.jsx";
+import Icon from "../components/ui/Icon.jsx";
+import { PlatformPagination } from "../components/platform/PlatformControls.jsx";
 
 const STATUS_FILTERS = [
   { value: "", label: "All statuses" },
   { value: "active", label: "Active" },
   { value: "trialing", label: "Trialing" },
   { value: "past_due", label: "Past due" },
+  { value: "canceled", label: "Canceled" },
   { value: "suspended", label: "Suspended" },
 ];
 
@@ -48,7 +51,7 @@ const EMPTY_ONBOARD = {
 };
 
 export default function PlatformAdmin() {
-  const [filters, setFilters] = useState({ search: "", tenant_type: "", status: "" });
+  const [filters, setFilters] = useState({ search: "", tenant_type: "", status: "", page: 1 });
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [onboardForm, setOnboardForm] = useState(EMPTY_ONBOARD);
   // One of: null | {mode: "plan"|"edit"|"usage"|"suspend", tenant}
@@ -56,9 +59,9 @@ export default function PlatformAdmin() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const { data: metrics, isLoading: metricsLoading } = usePlatformMetrics();
-  const { data: tenantPage, isLoading: tenantsLoading } = usePlatformTenants(filters);
-  const { data: activity, isLoading: activityLoading } = usePlatformActivity(20);
+  const { data: metrics, isLoading: metricsLoading, error: metricsError, refetch: reloadMetrics } = usePlatformMetrics();
+  const { data: tenantPage, isLoading: tenantsLoading, error: tenantsError, refetch: reloadTenants } = usePlatformTenants(filters);
+  const { data: activity, isLoading: activityLoading, error: activityError, refetch: reloadActivity } = usePlatformActivity(20);
   const { data: plans } = usePlatformPlans();
 
   const onboard = useOnboardTenant();
@@ -68,10 +71,10 @@ export default function PlatformAdmin() {
   const assignPlan = useAssignPlan();
 
   const tenants = tenantPage?.results || [];
-  const planList = useMemo(() => plans || [], [plans]);
-  const busyId = suspend.isPending || activate.isPending ? dialog?.tenant?.id : null;
+  const planList = useMemo(() => (plans || []).filter((plan) => plan.is_active), [plans]);
+  const busyId = suspend.isPending ? suspend.variables?.id : activate.isPending ? activate.variables : null;
 
-  const setFilter = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
+  const setFilter = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value, page: 1 }));
   const setOnboardField = (k) => (e) =>
     setOnboardForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -106,6 +109,7 @@ export default function PlatformAdmin() {
     }
   }
 
+  if (metricsError) return <EmptyState title="Platform overview is unavailable" message={errorMessage(metricsError)} action={<button className="btn-primary mt-2" onClick={() => reloadMetrics()}>Try again</button>} />;
   if (metricsLoading || !metrics) {
     return (
       <div className="flex h-64 items-center justify-center text-brand">
@@ -133,7 +137,7 @@ export default function PlatformAdmin() {
           className="btn-primary w-full shrink-0 sm:w-auto"
           onClick={() => setOnboardOpen(true)}
         >
-          + Onboard Tenant
+          <Icon name="plus" className="h-4 w-4" /> Onboard Tenant
         </button>
       </div>
 
@@ -196,7 +200,7 @@ export default function PlatformAdmin() {
             </div>
           </div>
 
-          {tenantsLoading && !tenantPage ? (
+          {tenantsError ? <EmptyState title="Could not load tenants" message={errorMessage(tenantsError)} action={<button className="btn-ghost mt-2" onClick={() => reloadTenants()}>Try again</button>} /> : tenantsLoading && !tenantPage ? (
             <div className="flex h-40 items-center justify-center text-brand">
               <Spinner className="h-7 w-7" />
             </div>
@@ -222,12 +226,13 @@ export default function PlatformAdmin() {
               }
             />
           )}
+          {!tenantsError && <PlatformPagination data={tenantPage} onPage={(page) => setFilters((current) => ({ ...current, page }))} />}
         </section>
 
         <aside className="space-y-6">
           <div className="card">
             <h2 className="mb-3 font-semibold">Recent platform activity</h2>
-            <ActivityFeed entries={activity?.results || []} loading={activityLoading} />
+            {activityError ? <button className="btn-ghost" onClick={() => reloadActivity()}>Retry activity</button> : <ActivityFeed entries={activity?.results || []} loading={activityLoading} />}
           </div>
 
           <div className="card">
@@ -350,6 +355,7 @@ export default function PlatformAdmin() {
       {dialog && (
         <TenantDialog
           dialog={dialog}
+          error={error}
           plans={planList}
           onClose={() => setDialog(null)}
           onSuspend={async (reason) => {
@@ -384,7 +390,7 @@ export default function PlatformAdmin() {
 }
 
 /** Per-row dialog: suspend, change plan, edit contact details, or view usage. */
-function TenantDialog({ dialog, plans, onClose, onSuspend, onAssignPlan, onEdit, pending }) {
+function TenantDialog({ dialog, plans, onClose, onSuspend, onAssignPlan, onEdit, pending, error }) {
   const { mode, tenant } = dialog;
   const [reason, setReason] = useState("");
   const [planCode, setPlanCode] = useState(tenant.plan_code || "free");
@@ -404,6 +410,7 @@ function TenantDialog({ dialog, plans, onClose, onSuspend, onAssignPlan, onEdit,
 
   return (
     <Drawer open onClose={onClose} title={TITLES[mode]}>
+      {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{error}</p>}
       {mode === "suspend" && (
         <div className="space-y-4">
           <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -437,6 +444,7 @@ function TenantDialog({ dialog, plans, onClose, onSuspend, onAssignPlan, onEdit,
             <label className="label" htmlFor="p-plan">New plan</label>
             <select id="p-plan" className="input" value={planCode}
               onChange={(e) => setPlanCode(e.target.value)}>
+              {tenant.plan_code && !plans.some((plan) => plan.code === tenant.plan_code) && <option value={tenant.plan_code} disabled>{tenant.plan_name} (retired)</option>}
               {plans.map((p) => (
                 <option key={p.code} value={p.code}>
                   {p.name}
