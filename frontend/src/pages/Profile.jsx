@@ -1,7 +1,55 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useSubscription } from "../api/billing.js";
 import { useUpdateProfile, useChangePassword } from "../api/profile.js";
+import TenantStatusBadge from "../components/ui/TenantStatusBadge.jsx";
 import { errorMessage } from "../lib/apiClient.js";
+import { formatDate } from "../utils/format.js";
+import { ROLES } from "../utils/roles.js";
+
+function SubscriptionSummary() {
+  const { data: subscription, isPending, isError, isFetching, refetch } = useSubscription();
+
+  return (
+    <section className="card space-y-4" aria-labelledby="profile-subscription-heading">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="profile-subscription-heading" className="font-semibold">Plan subscription</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">This plan applies to your whole workspace.</p>
+        </div>
+        <Link to="/billing" className="btn-secondary">View billing</Link>
+      </div>
+      {isPending ? (
+        <p role="status" className="text-sm text-slate-500 dark:text-slate-400">Loading subscription...</p>
+      ) : isError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">Could not load your subscription.</p>
+          <button type="button" className="btn-secondary" disabled={isFetching} onClick={() => refetch()}>Try again</button>
+        </div>
+      ) : subscription ? (
+        <dl className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <dt className="text-sm text-slate-500 dark:text-slate-400">Current plan</dt>
+            <dd className="mt-1 font-semibold">{subscription.plan_detail.name}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-500 dark:text-slate-400">Status</dt>
+            <dd className="mt-1"><TenantStatusBadge status={subscription.status} /></dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-500 dark:text-slate-400">Current period ends</dt>
+            <dd className="mt-1 font-medium">
+              {subscription.current_period_end ? formatDate(subscription.current_period_end) : "No end date"}
+            </dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="text-sm text-slate-500 dark:text-slate-400">No subscription was found for this workspace.</p>
+      )}
+    </section>
+  );
+}
 
 export default function Profile() {
   const { user, setUser } = useAuth();
@@ -37,6 +85,7 @@ export default function Profile() {
 
   return <div className="space-y-6">
     <div><h1 className="text-2xl font-semibold">Your profile</h1><p className="text-sm text-slate-500">Manage your personal details and account password.</p></div>
+    {user.tenant != null && user.role !== ROLES.SUPER_ADMIN && <SubscriptionSummary />}
     <div className="grid gap-6 xl:grid-cols-2">
       <form onSubmit={save} className="card space-y-4">
         <h2 className="font-semibold">Personal details</h2>
