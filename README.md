@@ -4,7 +4,7 @@ A multi-tenant SaaS for managing construction projects across the three parties
 to a build — the **Client (owner)**, the **Contractor**, and the **Consultant**.
 It covers projects & tasks, budgets & expenses, materials & stock, workforce &
 attendance, a bid → contract → project workflow, documents, notifications,
-subscription billing, and a recommendation engine with an optional
+subscription billing, and a recommendation engine with an optional.
 **AI-insights** layer.
 
 ## Tech stack
