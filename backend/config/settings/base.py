@@ -48,6 +48,7 @@ DJANGO_APPS = [
 ]
 
 THIRD_PARTY_APPS = [
+    "anymail",
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
@@ -310,12 +311,19 @@ BACKEND_URL = env("BACKEND_URL", default="http://localhost:8000")
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
-EMAIL_HOST = env("EMAIL_HOST", default="smtp.gmail.com" if EMAIL_HOST_USER else "localhost")
+default_smtp_host = "smtp.gmail.com" if EMAIL_HOST_USER else "localhost"
+if EMAIL_HOST_USER.lower().endswith("@smtp-brevo.com"):
+    default_smtp_host = "smtp-relay.brevo.com"
+EMAIL_HOST = env("EMAIL_HOST", default=default_smtp_host)
 EMAIL_PORT = env.int("EMAIL_PORT", default=465 if EMAIL_HOST == "smtp.gmail.com" else 587)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=EMAIL_PORT == 465)
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=not EMAIL_USE_SSL)
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="") or EMAIL_HOST_USER or "no-reply@wcpms.local"
+ANYMAIL = {"REQUESTS_TIMEOUT": EMAIL_TIMEOUT}
+for provider_key in ("BREVO_API_KEY", "RESEND_API_KEY"):
+    if api_key := env(provider_key, default="").strip():
+        ANYMAIL[provider_key] = api_key
 
 # ---------------------------------------------------------------------------
 # AI insights (optional LLM layer for the recommendation engine — SRS §6.3)

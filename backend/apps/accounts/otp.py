@@ -23,7 +23,9 @@ cleanly in every mail client (see :func:`_build_message`).
 import hashlib
 import logging
 import secrets
+from smtplib import SMTPException
 
+from anymail.exceptions import AnymailError
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
@@ -197,6 +199,18 @@ def generate_and_send(purpose, email, extra=None):
         # delivery failure can't break signup, and silencing it inside Django
         # instead made a blocked SMTP port look identical to a delivered code.
         sent = _build_message(purpose, code, email).send(fail_silently=False)
+    except AnymailError as error:
+        logger.error(
+            "Failed sending %s OTP via %s: %s (HTTP status: %s)",
+            purpose, settings.EMAIL_BACKEND, type(error).__name__, error.status_code or "unavailable",
+        )
+        return code, False
+    except SMTPException as error:
+        logger.error(
+            "Failed sending %s OTP via SMTP: %s (SMTP status: %s)",
+            purpose, type(error).__name__, getattr(error, "smtp_code", "unavailable"),
+        )
+        return code, False
     except Exception:  # pragma: no cover - email must never break the flow
         logger.exception("Failed sending %s OTP to %s", purpose, email)
         return code, False

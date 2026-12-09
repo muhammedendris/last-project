@@ -118,7 +118,46 @@ same site; keep the frontend origin allowlists and host-only cookies unchanged.
 
 ## Email verification
 
-Signup emails a six-digit code before creating the account. Set `EMAIL_HOST_USER`
+Signup emails a six-digit code before creating the account. Signup, resend and
+password reset all use the configured Django email backend.
+
+**Brevo:** Verify a sender in Brevo and set `DEFAULT_FROM_EMAIL` to that address,
+not the SMTP relay login. Prefer a sender on a domain you own and authenticate.
+Choose **one** of the following configurations in the **backend web service**
+environment. Never put keys in Git or the frontend. If a key has been shared,
+revoke it in Brevo; use only a new key in the service that needs it.
+
+**Render Free: use Brevo HTTPS.** Free web services block outbound SMTP on
+ports 25, 465 and 587. Generate a Brevo **API key**, not an SMTP key, and set:
+
+```dotenv
+EMAIL_BACKEND=anymail.backends.brevo.EmailBackend
+BREVO_API_KEY=<new Brevo API key>
+DEFAULT_FROM_EMAIL=<sender verified in Brevo>
+```
+
+**Brevo SMTP where outbound port 587 is allowed:** Use the **SMTP login** and an
+**SMTP key** from Brevo (not the API key or your account password):
+
+```dotenv
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp-relay.brevo.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+EMAIL_HOST_USER=<Brevo SMTP login>
+EMAIL_HOST_PASSWORD=<new Brevo SMTP key>
+DEFAULT_FROM_EMAIL=<sender verified in Brevo>
+```
+
+Deploy the updated backend with its `requirements.txt` installed. Try signup
+with an inbox you control, or select **Resend code** after the 30-second cooldown
+if signup is still pending. Use the newest code. `delivered: true` means the
+provider accepted the message; for inbox delivery, check Brevo's transactional
+email logs and the recipient's spam folder. For `delivered: false`, check Render
+logs for the SMTP or HTTP error. No frontend rebuild or migration is required.
+
+**SMTP or local development.** Set `EMAIL_HOST_USER`
 and `EMAIL_HOST_PASSWORD` in `backend/.env` to enable SMTP in both `dev` and
 `local_run`. For Gmail, use a Google App Password with two-step verification
 enabled; the defaults are `smtp.gmail.com`, port `465`, `EMAIL_USE_SSL=True`,
