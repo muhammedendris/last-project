@@ -1,8 +1,8 @@
 """ASGI config for WCPMS."""
-import os
-
 from django.core.asgi import get_asgi_application
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
+from django_runtime import configure_django_settings
+
+configure_django_settings()
 
 application = get_asgi_application()

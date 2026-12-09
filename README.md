@@ -84,6 +84,38 @@ cp .env.example .env        # VITE_API_BASE_URL defaults to the local API
 npm run dev
 ```
 
+## Render deployment: sign-in and signup cookies
+
+For the SPA at `https://construction.takoeth.com` and the API on Render, set
+these in the **backend web service** environment and redeploy:
+
+```dotenv
+DJANGO_SETTINGS_MODULE=config.settings.prod
+ALLOWED_HOSTS=last-project-h42a.onrender.com
+CORS_ALLOWED_ORIGINS=https://construction.takoeth.com
+CSRF_TRUSTED_ORIGINS=https://construction.takoeth.com
+FRONTEND_URL=https://construction.takoeth.com
+```
+
+Keep the existing production `SECRET_KEY`, database and Redis settings. Leave
+`JWT_COOKIE_DOMAIN` unset: cookies belong to the API host. Use exact origins
+without trailing slashes; retain any other intentionally allowed hosts/origins.
+With no explicit `DJANGO_SETTINGS_MODULE`, Render defaults to production;
+replace any explicit `config.settings.dev` or `config.settings.local_run` value.
+
+The frontend build can keep `VITE_API_BASE_URL=https://last-project-h42a.onrender.com/api/v1`.
+After redeployment, reload the frontend and inspect the **Network** tab:
+`GET /api/v1/auth/csrf/` should set `csrftoken` with `SameSite=None; Secure`.
+The following login/register POST should send both the cookie and `X-CSRFToken`.
+
+**If the browser blocks third-party cookies**, those flags alone are not enough.
+Add `api.takoeth.com` as a custom domain on the same Render service, create a
+DNS `CNAME` for `api` pointing to `last-project-h42a.onrender.com`, and wait for
+Render to verify the domain and issue its TLS certificate. Add `api.takoeth.com`
+to `ALLOWED_HOSTS`, then rebuild and redeploy the frontend with
+`VITE_API_BASE_URL=https://api.takoeth.com/api/v1`. Both hosts are now on the
+same site; keep the frontend origin allowlists and host-only cookies unchanged.
+
 ## Email verification
 
 Signup emails a six-digit code before creating the account. Set `EMAIL_HOST_USER`

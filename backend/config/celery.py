@@ -4,11 +4,11 @@ Background workers handle long-running, asynchronous work (report
 aggregation, notification fan-out, recommendation recomputation) so the
 synchronous REST API stays responsive, as described in SRS §4.12.2.
 """
-import os
-
 from celery import Celery
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
+from django_runtime import configure_django_settings
+
+configure_django_settings()
 
 app = Celery("wcpms")
 

@@ -43,9 +43,8 @@ def set_jwt_cookies(response, access, refresh=None):
 
 def clear_jwt_cookies(response):
     """Remove the JWT cookies on logout."""
-    domain = settings.JWT_COOKIE_DOMAIN
-    response.delete_cookie(settings.JWT_ACCESS_COOKIE, domain=domain)
-    response.delete_cookie(settings.JWT_REFRESH_COOKIE, domain=domain)
+    for name in (settings.JWT_ACCESS_COOKIE, settings.JWT_REFRESH_COOKIE):
+        response.delete_cookie(name, domain=settings.JWT_COOKIE_DOMAIN, samesite=settings.JWT_COOKIE_SAMESITE)
     return response
 
 

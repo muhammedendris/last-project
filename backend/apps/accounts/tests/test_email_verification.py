@@ -5,6 +5,7 @@ from email import policy
 from email.parser import BytesParser
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -81,6 +82,40 @@ class SignupEmailTests(TestCase):
         self.assertEqual(user.tenant.name, self.details["organization_name"])
         self.assertEqual(user.role, "client_admin")
         self.assertEqual(self.verify(code).status_code, 400)
+
+    @override_settings(
+        CORS_ALLOWED_ORIGINS=["https://spa.example.org"],
+        CSRF_TRUSTED_ORIGINS=["https://spa.example.org"],
+    )
+    def test_cross_site_cookie_signup_and_login(self):
+        origin = "https://spa.example.org"
+        browser = APIClient(enforce_csrf_checks=True, HTTP_ORIGIN=origin)
+
+        def post(action, data):
+            return browser.post(f"/api/v1/auth/{action}/", data, format="json", secure=True)
+
+        bootstrap = browser.get("/api/v1/auth/csrf/", secure=True)
+        self.assertEqual(bootstrap["Access-Control-Allow-Origin"], origin)
+        self.assertEqual(bootstrap["Access-Control-Allow-Credentials"], "true")
+        token = bootstrap.data["csrfToken"]
+        browser.credentials(HTTP_X_CSRFTOKEN=token)
+        cookie = browser.cookies.pop(settings.CSRF_COOKIE_NAME)
+        for action in ("register", "login"):
+            self.assertEqual(post(action, {}).status_code, 403)
+        browser.cookies[settings.CSRF_COOKIE_NAME] = cookie
+
+        self.assertEqual(post("register", self.details).status_code, 200)
+        credentials = {"email": self.details["email"], "password": self.details["password"]}
+        self.assertEqual(post("register/verify", {"email": credentials["email"], "code": self.emailed_code()}).status_code, 201)
+        login = post("login", credentials)
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(browser.get("/api/v1/auth/me/", secure=True).status_code, 200)
+        logout = post("logout", {})
+        self.assertEqual(logout.status_code, 205)
+        for name in (settings.JWT_ACCESS_COOKIE, settings.JWT_REFRESH_COOKIE):
+            self.assertTrue(login.cookies[name]["httponly"])
+            self.assertEqual(logout.cookies[name]["samesite"], login.cookies[name]["samesite"])
+            self.assertEqual(logout.cookies[name]["max-age"], 0)
 
     def test_resend_emails_a_new_code_and_preserves_registration(self):
         with patch("apps.accounts.otp.secrets.randbelow", side_effect=[123456, 654321]):
