@@ -30,6 +30,7 @@ class BootstrapSuperAdminTests(TestCase):
 
     def test_created_admin_can_sign_in_using_the_normal_csrf_flow(self):
         output = self.bootstrap(f"  {self.email.upper()}  ", self.password)
+        self.assertIn("Super Admin created.", output)
         self.assertNotIn(self.password.strip(), output)
         user = User.objects.get(email=self.email)
         self.assertTrue(user.is_staff and user.is_superuser and user.is_active)
@@ -50,8 +51,18 @@ class BootstrapSuperAdminTests(TestCase):
         user.save(update_fields=["password"])
         changed_hash = user.password
 
-        self.bootstrap(self.email.upper(), self.password)
+        output = self.bootstrap(self.email.upper(), self.password)
+        self.assertIn("Super Admin password mismatch", output)
+        self.assertNotIn(self.password.strip(), output)
         self.assertEqual(User.objects.get().password, changed_hash)
+
+    def test_reports_matching_credentials_without_touching_the_password(self):
+        self.bootstrap(self.email, self.password)
+        original_hash = User.objects.get().password
+        output = self.bootstrap(self.email, self.password)
+        self.assertIn("Super Admin ready", output)
+        self.assertNotIn(self.password.strip(), output)
+        self.assertEqual(User.objects.get().password, original_hash)
 
     def test_refuses_to_replace_a_tenant_user(self):
         tenant = Tenant.objects.create(name="Example Org", tenant_type=TenantType.CLIENT)
@@ -76,7 +87,7 @@ class BootstrapSuperAdminTests(TestCase):
 
     def test_unconfigured_is_optional_but_partial_configuration_is_an_error(self):
         with self.assertNumQueries(0):
-            self.bootstrap()
+            self.assertIn("Super Admin setup skipped", self.bootstrap())
             for email, password in [(self.email, ""), ("", self.password)]:
                 with self.assertRaisesMessage(CommandError, "Set both"):
                     self.bootstrap(email, password)

@@ -32,6 +32,7 @@ PY
 echo "Applying database migrations..."
 python manage.py migrate --noinput
 python manage.py bootstrap_superadmin
+export _WCPMS_ADMIN_BOOTSTRAPPED=1
 
 echo "Collecting static files..."
 python manage.py collectstatic --noinput || true

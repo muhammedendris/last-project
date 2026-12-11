@@ -1,0 +1,1 @@
+from backend.django_runtime import bootstrap_render_superadmin as on_starting

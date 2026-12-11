@@ -123,19 +123,31 @@ address you control and `SUPERADMIN_PASSWORD` to a new, unique password from a
 password manager. Set them as two separate variables. Never put these values
 in Git, frontend settings, or the start command.
 
-Deploy the updated backend. The Docker entrypoint runs `bootstrap_superadmin`
-after migrations. For a native Python service, run it after migrations and
-before Gunicorn. For example, with `backend` as the Render root directory:
+Deploy the updated **backend**. Docker runs the setup after migrations. On a
+native Render service, the default Gunicorn config runs `bootstrap_superadmin`
+before starting workers, whether Gunicorn is launched from the repo root or
+from `backend`. Keep your migration step. For example, with `backend` as the
+Render root directory:
 
 ```sh
-python manage.py migrate --noinput && python manage.py bootstrap_superadmin && exec gunicorn config.wsgi:application --bind "0.0.0.0:$PORT"
+python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind "0.0.0.0:$PORT"
 ```
 
-When the deploy log says `Super Admin created.`, sign in at the frontend's
-`/login` page and remove **both** variables from Render. The account remains
-in the database. Later deploys never reset an existing admin's password: use
-**Forgot password?** for that. If the email belongs to a tenant or disabled
-account, setup stops without modifying it; use a separate admin address.
+In the backend's **Logs**, search for `Super Admin` on the latest deploy:
+
+- **Created** or **ready**: sign in at `/login` using the configured email and
+  password. After sign-in remove **both** variables; the account stays in the database.
+- **Password mismatch**: the email already belongs to a Super Admin with a different
+  password. Use **Forgot password?**, or run `python manage.py changepassword YOUR_ADMIN_EMAIL`
+  in the backend's Render Shell. Changing an environment variable never resets an existing password.
+- **Setup skipped** or **Set both**: set both variables on the backend web service,
+  not the frontend, then redeploy. **Invalid Super Admin configuration** means the new
+  account was not created; correct the indicated problem (for example, a password too similar to the email).
+- **Different or disabled account**: no user was promoted or reactivated. Use a separate admin address.
+
+If no setup line appears, check that the live deploy contains this change. For a custom
+Gunicorn config or another server, run `python manage.py bootstrap_superadmin` after
+migrations on the same backend. Never share passwords, environment dumps, or session cookies when troubleshooting.
 
 ## Email verification
 
