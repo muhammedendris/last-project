@@ -116,6 +116,27 @@ to `ALLOWED_HOSTS`, then rebuild and redeploy the frontend with
 `VITE_API_BASE_URL=https://api.takoeth.com/api/v1`. Both hosts are now on the
 same site; keep the frontend origin allowlists and host-only cookies unchanged.
 
+### Create a production Super Admin
+
+In **Render → backend web service → Environment**, set `SUPERADMIN_EMAIL` to an
+address you control and `SUPERADMIN_PASSWORD` to a new, unique password from a
+password manager. Set them as two separate variables. Never put these values
+in Git, frontend settings, or the start command.
+
+Deploy the updated backend. The Docker entrypoint runs `bootstrap_superadmin`
+after migrations. For a native Python service, run it after migrations and
+before Gunicorn. For example, with `backend` as the Render root directory:
+
+```sh
+python manage.py migrate --noinput && python manage.py bootstrap_superadmin && exec gunicorn config.wsgi:application --bind "0.0.0.0:$PORT"
+```
+
+When the deploy log says `Super Admin created.`, sign in at the frontend's
+`/login` page and remove **both** variables from Render. The account remains
+in the database. Later deploys never reset an existing admin's password: use
+**Forgot password?** for that. If the email belongs to a tenant or disabled
+account, setup stops without modifying it; use a separate admin address.
+
 ## Email verification
 
 Signup emails a six-digit code before creating the account. Signup, resend and

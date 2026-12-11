@@ -31,6 +31,7 @@ PY
 
 echo "Applying database migrations..."
 python manage.py migrate --noinput
+python manage.py bootstrap_superadmin
 
 echo "Collecting static files..."
 python manage.py collectstatic --noinput || true
