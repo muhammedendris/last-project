@@ -7,7 +7,11 @@ from rest_framework.response import Response
 
 from apps.common.enums import Role
 from apps.common.exceptions import TenantIsolationError
-from apps.common.permissions import DenyTenantBusinessData, RoleBasedAccessPermission
+from apps.common.permissions import (
+    DenyTenantBusinessData,
+    IsConsultantQC,
+    RoleBasedAccessPermission,
+)
 from apps.common.viewsets import TenantScopedModelViewSet
 from apps.projects.services import assert_project_visible
 
@@ -16,6 +20,7 @@ from .models import BudgetCategory, BudgetPlan, Expense
 from .serializers import (
     BudgetCategorySerializer,
     BudgetPlanSerializer,
+    ExpenseReviewSerializer,
     ExpenseSerializer,
 )
 
@@ -173,6 +178,8 @@ class ExpenseViewSet(TenantScopedModelViewSet):
         "update": EXPENSE_WRITE_ROLES,
         "partial_update": EXPENSE_WRITE_ROLES,
         "destroy": BUDGET_APPROVE_ROLES,
+        "approve": {Role.CONSULTANT},
+        "reject": {Role.CONSULTANT},
     }
 
     def get_queryset(self):
@@ -229,3 +236,33 @@ class ExpenseViewSet(TenantScopedModelViewSet):
     def perform_destroy(self, instance):
         self._assert_can_modify(instance)
         super().perform_destroy(instance)
+
+    @extend_schema(request=ExpenseReviewSerializer, responses=ExpenseSerializer)
+    @action(detail=True, methods=["post"],
+            permission_classes=[*BUDGET_PERMISSIONS, IsConsultantQC])
+    def approve(self, request, pk=None):
+        """Consultant approves a pending expense recorded on the project."""
+        expense = self.get_object()
+        payload = ExpenseReviewSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        expense = services.review_expense(
+            expense=expense, user=request.user, approve=True,
+            notes=payload.validated_data.get("notes", ""),
+        )
+        self._audit("approve", expense)
+        return Response(ExpenseSerializer(expense, context={"request": request}).data)
+
+    @extend_schema(request=ExpenseReviewSerializer, responses=ExpenseSerializer)
+    @action(detail=True, methods=["post"],
+            permission_classes=[*BUDGET_PERMISSIONS, IsConsultantQC])
+    def reject(self, request, pk=None):
+        """Consultant rejects a pending expense (a reason is required)."""
+        expense = self.get_object()
+        payload = ExpenseReviewSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        expense = services.review_expense(
+            expense=expense, user=request.user, approve=False,
+            notes=payload.validated_data.get("notes", ""),
+        )
+        self._audit("reject", expense)
+        return Response(ExpenseSerializer(expense, context={"request": request}).data)

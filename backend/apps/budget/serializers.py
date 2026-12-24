@@ -72,6 +72,10 @@ class ExpenseSerializer(TenantModelSerializer):
         source="recorded_by.full_name", read_only=True, default=None
     )
     category_name = serializers.CharField(source="category.name", read_only=True, default=None)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    reviewed_by_name = serializers.CharField(
+        source="reviewed_by.full_name", read_only=True, default=None
+    )
     # Optional explicit confirmation to record an over-budget expense (UC-03 A1).
     force = serializers.BooleanField(write_only=True, required=False, default=False)
 
@@ -79,9 +83,14 @@ class ExpenseSerializer(TenantModelSerializer):
         model = Expense
         fields = [
             "id", "project", "category", "category_name", "amount", "expense_date",
-            "description", "receipt", "recorded_by", "recorded_by_name", "force", "created_at",
+            "description", "receipt", "recorded_by", "recorded_by_name",
+            "status", "status_display", "reviewed_by", "reviewed_by_name",
+            "reviewed_at", "review_notes", "force", "created_at",
         ]
-        read_only_fields = ["id", "recorded_by", "created_at"]
+        read_only_fields = [
+            "id", "recorded_by", "status", "reviewed_by", "reviewed_at",
+            "review_notes", "created_at",
+        ]
 
     def get_fields(self):
         fields = super().get_fields()
@@ -111,3 +120,7 @@ class ExpenseSerializer(TenantModelSerializer):
         if category and category.plan.project_id != project.pk:
             raise serializers.ValidationError({"category": "Choose a category belonging to this project's budget."})
         return attrs
+
+
+class ExpenseReviewSerializer(serializers.Serializer):
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=255)

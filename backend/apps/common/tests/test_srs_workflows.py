@@ -265,6 +265,51 @@ class SRSWorkflowTests(TestCase):
         self.assertTrue(Notification.all_objects.filter(
             tenant_id=self.consultancy.id, title="Expense recorded").exists())
 
+    def test_consultant_approves_or_rejects_site_engineer_expense(self):
+        self.post("budget/expenses/", {
+            "project": self.project.pk, "category": self.category.pk,
+            "amount": "120.00", "expense_date": str(self.today),
+            "description": "Cement delivery",
+        }, user=self.engineer)
+        self.post("budget/expenses/", {
+            "project": self.project.pk, "category": self.category.pk,
+            "amount": "80.00", "expense_date": str(self.today),
+            "description": "Duplicate hire",
+        })
+        expenses = list(Expense.all_objects.filter(project=self.project).order_by("id"))
+        self.assertEqual([e.status for e in expenses], ["pending", "pending"])
+        self.assertEqual(self.plan.total_spent, Decimal("200.00"))
+
+        self.as_user(self.consultant)
+        approved = self.api.post(f"/api/v1/budget/expenses/{expenses[0].pk}/approve/",
+                                 {"notes": "Receipt checked"}, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(approved.data["status"], "approved")
+
+        # Rejection needs a reason.
+        rejected = self.api.post(f"/api/v1/budget/expenses/{expenses[1].pk}/reject/",
+                                 {"notes": ""}, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        rejected = self.api.post(f"/api/v1/budget/expenses/{expenses[1].pk}/reject/",
+                                 {"notes": "Duplicate entry"}, format="json")
+        self.assertEqual(rejected.status_code, 200, rejected.data)
+        self.assertEqual(rejected.data["status"], "rejected")
+
+        # A rejected expense no longer counts against the budget.
+        self.assertEqual(self.plan.total_spent, Decimal("120.00"))
+        self.assertEqual(self.category.actual_spent, Decimal("120.00"))
+        self.assertTrue(Notification.all_objects.filter(
+            tenant_id=self.builder.id, title="Expense rejected").exists())
+
+        # Only the appointed consultant may review.
+        self.as_user(self.engineer)
+        response = self.api.post(f"/api/v1/budget/expenses/{expenses[0].pk}/approve/", {}, format="json")
+        self.assertEqual(response.status_code, 403, response.data)
+        self.as_user(self.admin)
+        response = self.api.post(f"/api/v1/budget/expenses/{expenses[0].pk}/reject/",
+                                 {"notes": "x"}, format="json")
+        self.assertEqual(response.status_code, 403, response.data)
+
     def test_collaborators_cannot_change_client_budget(self):
         self.as_user(self.contractor)
         response = self.api.patch(f"/api/v1/budget/plans/{self.plan.pk}/",

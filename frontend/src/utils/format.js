@@ -30,10 +30,10 @@ const STATUS_STYLES = {
 
 // Map a project/task/certificate status to a semantic colour tone.
 export function statusTone(status) {
-  const healthy = ["in_progress", "planned", "completed", "paid", "won", "awarded", "present"];
+  const healthy = ["in_progress", "planned", "completed", "paid", "won", "awarded", "present", "approved"];
   const atrisk = ["on_hold", "pending_verification", "under_evaluation", "review", "late",
-    "pending_payment", "submitted"];
-  const blocked = ["cancelled", "revision_required", "lost", "absent", "missed"];
+    "pending_payment", "submitted", "pending"];
+  const blocked = ["cancelled", "revision_required", "lost", "absent", "missed", "rejected"];
   if (healthy.includes(status)) return STATUS_STYLES.healthy;
   if (atrisk.includes(status)) return STATUS_STYLES.atrisk;
   if (blocked.includes(status)) return STATUS_STYLES.blocked;

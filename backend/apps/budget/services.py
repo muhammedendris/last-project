@@ -5,11 +5,14 @@ threshold alerting (FREQ-6, UC-03).
 from decimal import Decimal
 
 from django.db import transaction
+from django.utils import timezone
 
+from apps.common.enums import Role
 from apps.common.exceptions import BusinessRuleError, BudgetConfirmationRequired, TenantIsolationError
 from apps.common.tenant_context import bypass_tenant_scope
 from apps.projects.services import assert_project_visible, visible_projects_for
 
+from .constants import ExpenseStatus
 from .models import BudgetCategory, BudgetPlan, Expense
 
 
@@ -96,21 +99,70 @@ def record_expense(*, project, amount, expense_date, description="", category=No
         receipt=receipt,
         recorded_by=user,
     )
+    # Expenses raised by a collaborating tenant (e.g. the contractor's site
+    # engineer) on a project with a supervising consultant await review; the
+    # owner's own entries are trusted immediately.
+    needs_review = bool(project.consultant_tenant_id and user.tenant_id != project.tenant_id)
     if instance is None:
-        expense = Expense.all_objects.create(**values)
+        expense = Expense.all_objects.create(
+            status=ExpenseStatus.PENDING if needs_review else ExpenseStatus.APPROVED,
+            **values,
+        )
         _notify_consultant(project=project, expense=expense, user=user)
     else:
         for key, value in values.items():
             if key != "recorded_by":
                 setattr(instance, key, value)
+        if needs_review:
+            instance.status = ExpenseStatus.PENDING
+            instance.reviewed_by = None
+            instance.reviewed_at = None
+            instance.review_notes = ""
         instance.save()
         expense = instance
+        if needs_review:
+            _notify_consultant(project=project, expense=expense, user=user, title="Expense resubmitted")
 
     _maybe_alert(project=project, category=category, over_budget=over_budget or total_over, user=user)
     return expense
 
 
-def _notify_consultant(*, project, expense, user):
+@transaction.atomic
+def review_expense(*, expense, user, approve, notes=""):
+    """Consultant approves or rejects a pending expense from a collaborator."""
+    if user.role != Role.CONSULTANT and not getattr(user, "is_super_admin", False):
+        raise TenantIsolationError(detail="Only the assigned consultant may review expenses.")
+    expense = Expense.all_objects.select_for_update().get(pk=expense.pk)
+    project = expense.project
+    assert_project_visible(user, project)
+    if not getattr(user, "is_super_admin", False) and project.consultant_tenant_id != user.tenant_id:
+        raise TenantIsolationError(detail="Only the appointed consultant may review this expense.")
+    if expense.status != ExpenseStatus.PENDING:
+        raise BusinessRuleError(detail="This expense has already been reviewed.")
+    notes = (notes or "").strip()
+    if not approve and not notes:
+        raise BusinessRuleError(detail="Explain why the expense is rejected.")
+
+    expense.status = ExpenseStatus.APPROVED if approve else ExpenseStatus.REJECTED
+    expense.reviewed_by = user
+    expense.reviewed_at = timezone.now()
+    expense.review_notes = notes
+    expense.save()
+
+    from apps.notifications.services import notify
+    recipient_tenant_id = expense.recorded_by.tenant_id if expense.recorded_by_id else project.tenant_id
+    if approve:
+        notify(tenant_id=recipient_tenant_id, title="Expense approved",
+               message=f"Your expense of {expense.amount} on '{project.name}' was approved by the consultant.",
+               level="info", link=f"/expenses?project={project.id}")
+    else:
+        notify(tenant_id=recipient_tenant_id, title="Expense rejected",
+               message=f"Your expense of {expense.amount} on '{project.name}' was rejected: {notes}",
+               level="warning", link=f"/expenses?project={project.id}")
+    return expense
+
+
+def _notify_consultant(*, project, expense, user, title="Expense recorded"):
     """Tell the supervising consultant about an expense from the field team."""
     # Only collaborating tenants' field staff (e.g. the contractor's site
     # engineer) raise this alert; the owner's own entries and settlement
@@ -121,11 +173,12 @@ def _notify_consultant(*, project, expense, user):
     from apps.notifications.services import notify
 
     recorded_by = getattr(user, "full_name", "") or "A project member"
+    verb = "recorded" if title == "Expense recorded" else "updated"
     notify(
         tenant_id=project.consultant_tenant_id,
-        title="Expense recorded",
+        title=title,
         message=(
-            f"{recorded_by} recorded an expense of {expense.amount} on "
+            f"{recorded_by} {verb} an expense of {expense.amount} on "
             f"'{project.name}'."
         ),
         level="info",

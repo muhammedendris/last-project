@@ -12,6 +12,8 @@ from django.db.models import Sum
 
 from apps.common.models import TenantAwareModel
 
+from .constants import ExpenseStatus
+
 
 class BudgetPlan(TenantAwareModel):
     project = models.OneToOneField(
@@ -35,8 +37,10 @@ class BudgetPlan(TenantAwareModel):
     def total_spent(self):
         # Aggregate across every tenant's rows: an expense recorded by a
         # collaborating contractor/site engineer on this project is still spend
-        # against the owner's budget plan.
-        total = Expense.all_objects.filter(project_id=self.project_id).aggregate(s=Sum("amount"))["s"]
+        # against the owner's budget plan. Rejected expenses are not spend.
+        total = Expense.all_objects.filter(project_id=self.project_id).exclude(
+            status=ExpenseStatus.REJECTED
+        ).aggregate(s=Sum("amount"))["s"]
         return total or Decimal("0.00")
 
     @property
@@ -60,7 +64,9 @@ class BudgetCategory(TenantAwareModel):
 
     @property
     def actual_spent(self):
-        total = Expense.all_objects.filter(category_id=self.pk).aggregate(s=Sum("amount"))["s"]
+        total = Expense.all_objects.filter(category_id=self.pk).exclude(
+            status=ExpenseStatus.REJECTED
+        ).aggregate(s=Sum("amount"))["s"]
         return total or Decimal("0.00")
 
     @property
@@ -89,6 +95,16 @@ class Expense(TenantAwareModel):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="recorded_expenses",
     )
+    status = models.CharField(
+        max_length=16, choices=ExpenseStatus.choices,
+        default=ExpenseStatus.APPROVED, db_index=True,
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="reviewed_expenses",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_notes = models.CharField(max_length=255, blank=True)
 
     class Meta(TenantAwareModel.Meta):
         ordering = ["-expense_date", "-created_at"]

@@ -4,9 +4,11 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { ROLES } from "../utils/roles.js";
 import BudgetPlanner from "../components/projects/BudgetPlanner.jsx";
 import { useProjects } from "../api/projects.js";
-import { useExpenses, useCreateExpense, useBudgetPlans } from "../api/budget.js";
+import { useExpenses, useCreateExpense, useBudgetPlans, useExpenseReview } from "../api/budget.js";
 import { errorMessage } from "../lib/apiClient.js";
 import { formatCurrency, formatDate } from "../utils/format.js";
+import Badge from "../components/ui/Badge.jsx";
+import Drawer from "../components/ui/Drawer.jsx";
 import EmptyState from "../components/ui/EmptyState.jsx";
 import Spinner from "../components/ui/Spinner.jsx";
 
@@ -63,13 +65,39 @@ export default function Expenses() {
   const [params] = useSearchParams();
   const canPlan = [ROLES.CLIENT_ADMIN, ROLES.FINANCE_CONTROLLER, ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM].includes(user?.role);
   const canExpense = canPlan || user?.role === ROLES.SITE_ENGINEER;
+  const isConsultant = user?.role === ROLES.CONSULTANT;
   const { data: projects } = useProjects();
   const [form, setForm] = useState({ ...EMPTY, project: params.get("project") || "" });
   const { data: expenses, isLoading } = useExpenses(form.project ? { project: form.project } : {});
   const { data: plansData } = useBudgetPlans(form.project ? { project: form.project } : {});
   const createExpense = useCreateExpense();
+  const approveExpense = useExpenseReview("approve");
+  const rejectExpense = useExpenseReview("reject");
   const [error, setError] = useState("");
   const [confirmOver, setConfirmOver] = useState(false);
+  const [review, setReview] = useState(null);
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [reviewError, setReviewError] = useState("");
+
+  function openReview(expense, decision) {
+    setReviewError("");
+    setReviewNotes("");
+    setReview({ expense, decision });
+  }
+
+  async function submitReview(event) {
+    event.preventDefault();
+    setReviewError("");
+    try {
+      const action = review.decision === "approve" ? approveExpense : rejectExpense;
+      await action.mutateAsync({ id: review.expense.id, notes: reviewNotes });
+      setReview(null);
+    } catch (err) {
+      setReviewError(errorMessage(err, "Could not review expense."));
+    }
+  }
+
+  const reviewing = approveExpense.isPending || rejectExpense.isPending;
 
   const plan = (plansData?.results || []).find((plan) => String(plan.project) === String(form.project)) || null;
   const categories = plan?.categories || [];
@@ -201,7 +229,9 @@ export default function Expenses() {
                   <th className="px-3 py-2">Category</th>
                   <th className="px-3 py-2">Description</th>
                   <th className="px-3 py-2">Receipt</th>
+                  <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2 text-right">Amount</th>
+                  {isConsultant && <th className="px-3 py-2 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -215,7 +245,21 @@ export default function Expenses() {
                         <a href={e.receipt} target="_blank" rel="noreferrer" className="text-brand hover:underline">View</a>
                       ) : "—"}
                     </td>
+                    <td className="px-3 py-2">
+                      <Badge status={e.status} label={e.status_display} />
+                      {e.review_notes && <div className="mt-1 text-xs text-slate-500">{e.review_notes}</div>}
+                    </td>
                     <td className="px-3 py-2 text-right font-medium">{formatCurrency(e.amount)}</td>
+                    {isConsultant && (
+                      <td className="px-3 py-2 text-right">
+                        {e.status === "pending" ? (
+                          <div className="flex justify-end gap-3 whitespace-nowrap">
+                            <button className="text-brand dark:text-blue-300" onClick={() => openReview(e, "approve")}>Approve</button>
+                            <button className="text-rose-600" onClick={() => openReview(e, "reject")}>Reject</button>
+                          </div>
+                        ) : "—"}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -223,6 +267,30 @@ export default function Expenses() {
           )}
         </div>
       </div>
+
+      <Drawer open={!!review} onClose={() => setReview(null)}
+        title={review?.decision === "reject" ? "Reject expense" : "Approve expense"}>
+        {review && (
+          <form onSubmit={submitReview} className="space-y-4">
+            {reviewError && <p role="alert" className="text-sm text-rose-600">{reviewError}</p>}
+            <div className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-700/40">
+              <p className="font-medium">{formatCurrency(review.expense.amount)} · {review.expense.category_name || "Uncategorised"}</p>
+              <p className="mt-1 text-slate-500">{formatDate(review.expense.expense_date)} · {review.expense.description || "No description"}</p>
+              {review.expense.recorded_by_name && <p className="mt-1 text-slate-500">Recorded by {review.expense.recorded_by_name}</p>}
+            </div>
+            <label className="block">
+              <span className="label">Notes {review.decision === "reject" ? "(required)" : "(optional)"}</span>
+              <textarea className="input" rows={3} required={review.decision === "reject"} maxLength={255}
+                value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)} />
+            </label>
+            <button type="submit"
+              className={review.decision === "reject" ? "btn-ghost w-full text-rose-600" : "btn-primary w-full"}
+              disabled={reviewing}>
+              {reviewing ? <Spinner /> : review.decision === "reject" ? "Reject expense" : "Approve expense"}
+            </button>
+          </form>
+        )}
+      </Drawer>
     </div>
   );
 }

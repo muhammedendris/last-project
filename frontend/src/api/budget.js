@@ -32,6 +32,19 @@ export function useCreateExpense() {
   });
 }
 
+export function useExpenseReview(action) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...payload }) =>
+      (await api.post(`/budget/expenses/${id}/${action}/`, payload)).data,
+    onSuccess: () => {
+      ["expenses", "budget-plans", "dashboard", "notifications"].forEach((key) =>
+        qc.invalidateQueries({ queryKey: [key] })
+      );
+    },
+  });
+}
+
 export function useBudgetMutation(resource, action = "save") {
   const qc = useQueryClient();
   return useMutation({ mutationFn: async ({ id, ...payload }) => {

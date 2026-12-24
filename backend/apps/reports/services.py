@@ -13,6 +13,7 @@ from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
+from apps.budget.constants import ExpenseStatus
 from apps.budget.services import visible_expenses_for, visible_plans_for
 from apps.materials.models import Material, MaterialMovement, MovementType
 from apps.projects.constants import ProjectStatus
@@ -66,7 +67,9 @@ def dashboard_kpis(user):
     ).count()
 
     total_budget = projects.aggregate(s=Sum("budget_total"))["s"] or Decimal("0")
-    total_spent = visible_expenses_for(user).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+    total_spent = visible_expenses_for(user).exclude(
+        status=ExpenseStatus.REJECTED
+    ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
     consumption_pct = float(total_spent / total_budget * 100) if total_budget else 0.0
 
     attendance = Attendance.objects.aggregate(
@@ -84,7 +87,8 @@ def dashboard_kpis(user):
 
     since = timezone.now().date() - timedelta(days=180)
     monthly = (
-        visible_expenses_for(user).filter(expense_date__gte=since)
+        visible_expenses_for(user).exclude(status=ExpenseStatus.REJECTED)
+        .filter(expense_date__gte=since)
         .annotate(month=TruncMonth("expense_date"))
         .values("month")
         .annotate(total=Sum("amount"))
@@ -131,7 +135,9 @@ def budget_variance_report(user, filters=None):
         plan.project_id: plan
         for plan in visible_plans_for(user).filter(project_id__in=project_ids)
     }
-    expenses = visible_expenses_for(user).filter(project_id__in=project_ids)
+    expenses = visible_expenses_for(user).exclude(
+        status=ExpenseStatus.REJECTED
+    ).filter(project_id__in=project_ids)
     expenses = _date_filter(expenses, "expense_date", filters)
     actual_by_project = {
         row["project_id"]: row["total"] or Decimal("0")
@@ -226,7 +232,8 @@ def project_performance_report(user, filters=None):
     }
 
     expenses = _date_filter(
-        visible_expenses_for(user).filter(project_id__in=project_ids),
+        visible_expenses_for(user).exclude(status=ExpenseStatus.REJECTED)
+        .filter(project_id__in=project_ids),
         "expense_date",
         filters,
     )
