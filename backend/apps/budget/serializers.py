@@ -27,7 +27,7 @@ class BudgetCategorySerializer(TenantModelSerializer):
         attrs = super().validate(attrs)
         plan = attrs.get("plan", getattr(self.instance, "plan", None))
         amount = attrs.get("planned_amount", getattr(self.instance, "planned_amount", 0))
-        allocated = BudgetCategory.objects.filter(plan=plan).exclude(pk=getattr(self.instance, "pk", None)).aggregate(total=Sum("planned_amount"))["total"] or 0
+        allocated = BudgetCategory.all_objects.filter(plan=plan).exclude(pk=getattr(self.instance, "pk", None)).aggregate(total=Sum("planned_amount"))["total"] or 0
         if plan and allocated + amount > plan.total_amount:
             raise serializers.ValidationError({"planned_amount": "Category allocations cannot exceed the total budget."})
         return attrs
@@ -35,7 +35,7 @@ class BudgetCategorySerializer(TenantModelSerializer):
 
 class BudgetPlanSerializer(TenantModelSerializer):
     alert_threshold_percent = serializers.IntegerField(min_value=0, max_value=100, required=False)
-    categories = BudgetCategorySerializer(many=True, read_only=True)
+    categories = serializers.SerializerMethodField()
     total_spent = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     total_remaining = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
 
@@ -49,9 +49,15 @@ class BudgetPlanSerializer(TenantModelSerializer):
         read_only_fields = ["id", "is_approved", "approved_by", "approved_at",
                             "total_spent", "total_remaining", "row_version", "created_at"]
 
+    def get_categories(self, obj):
+        # Use the unscoped manager: a collaborating tenant viewing the plan
+        # must see the owner's categories (and use them when recording spend).
+        categories = BudgetCategory.all_objects.filter(plan=obj).order_by("id")
+        return BudgetCategorySerializer(categories, many=True, context=self.context).data
+
     def validate_total_amount(self, value):
         validate_non_negative_amount(value)
-        if self.instance and value < (self.instance.categories.aggregate(total=Sum("planned_amount"))["total"] or 0):
+        if self.instance and value < (BudgetCategory.all_objects.filter(plan=self.instance).aggregate(total=Sum("planned_amount"))["total"] or 0):
             raise serializers.ValidationError("Reduce the category allocations before lowering the total budget.")
         return value
 
@@ -76,6 +82,17 @@ class ExpenseSerializer(TenantModelSerializer):
             "description", "receipt", "recorded_by", "recorded_by_name", "force", "created_at",
         ]
         read_only_fields = ["id", "recorded_by", "created_at"]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user and user.is_authenticated and "category" in fields:
+            # A site engineer belongs to the contractor tenant, but the
+            # categories belong to the project's owning (client) tenant.
+            from .services import visible_categories_for
+            fields["category"].queryset = visible_categories_for(user)
+        return fields
 
     def validate_amount(self, value):
         return validate_non_negative_amount(value)

@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.common.enums import Role
+from apps.common.exceptions import TenantIsolationError
 from apps.common.permissions import DenyTenantBusinessData, RoleBasedAccessPermission
 from apps.common.viewsets import TenantScopedModelViewSet
 from apps.projects.services import assert_project_visible
@@ -29,12 +30,24 @@ EXPENSE_WRITE_ROLES = BUDGET_WRITE_ROLES | {Role.SITE_ENGINEER}
 BUDGET_PERMISSIONS = [RoleBasedAccessPermission, DenyTenantBusinessData]
 
 
+def _assert_budget_owner(user, tenant_id, message):
+    """Only the tenant that owns the project may change its budget records."""
+    if getattr(user, "is_super_admin", False):
+        return
+    if tenant_id != user.tenant_id:
+        raise TenantIsolationError(detail=message)
+
+
 class BudgetPlanViewSet(TenantScopedModelViewSet):
     serializer_class = BudgetPlanSerializer
     queryset = BudgetPlan.objects.select_related("project").prefetch_related("categories")
     permission_classes = BUDGET_PERMISSIONS
     audit_entity = "BudgetPlan"
     filterset_fields = ["project", "is_approved"]
+    # Budget plans are part of the shared project record: collaborating
+    # tenants read them (the site engineer needs the categories when recording
+    # expenses), but only the owning tenant may change or approve them.
+    cross_tenant_shared = True
     role_permissions = {
         "create": BUDGET_WRITE_ROLES,
         "update": BUDGET_WRITE_ROLES,
@@ -43,10 +56,17 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
         "approve": BUDGET_APPROVE_ROLES,
     }
 
+    def get_queryset(self):
+        return services.visible_plans_for(self.request.user)
+
     @transaction.atomic
     def perform_update(self, serializer):
         # A changed plan needs a fresh approval before more expenditure.
         serializer.instance = self.get_queryset().select_for_update().get(pk=serializer.instance.pk)
+        _assert_budget_owner(
+            self.request.user, serializer.instance.tenant_id,
+            "Only the organisation that owns this project can manage its budget plan.",
+        )
         if "total_amount" in serializer.validated_data:
             serializer.validate_total_amount(serializer.validated_data["total_amount"])
         serializer.validated_data.update(is_approved=False, approved_by=None, approved_at=None)
@@ -62,6 +82,13 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
         project.budget_total = serializer.instance.total_amount
         project.save(update_fields=["budget_total", "updated_at"])
 
+    def perform_destroy(self, instance):
+        _assert_budget_owner(
+            self.request.user, instance.tenant_id,
+            "Only the organisation that owns this project can manage its budget plan.",
+        )
+        super().perform_destroy(instance)
+
     @action(detail=True, methods=["get"])
     def summary(self, request, pk=None):
         """Planned-vs-actual budget summary (FREQ-6/FREQ-9)."""
@@ -73,6 +100,10 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
     def approve(self, request, pk=None):
         """Approve the budget plan (capabilities per SRS Table 4.22)."""
         plan = self.get_queryset().select_for_update().get(pk=self.get_object().pk)
+        _assert_budget_owner(
+            request.user, plan.tenant_id,
+            "Only the organisation that owns this project can approve its budget plan.",
+        )
         plan.is_approved = True
         plan.approved_by = request.user
         plan.approved_at = timezone.now()
@@ -87,6 +118,7 @@ class BudgetCategoryViewSet(TenantScopedModelViewSet):
     permission_classes = BUDGET_PERMISSIONS
     audit_entity = "BudgetCategory"
     filterset_fields = ["plan"]
+    cross_tenant_shared = True
     role_permissions = {
         "create": BUDGET_WRITE_ROLES,
         "update": BUDGET_WRITE_ROLES,
@@ -94,8 +126,15 @@ class BudgetCategoryViewSet(TenantScopedModelViewSet):
         "destroy": BUDGET_WRITE_ROLES,
     }
 
+    def get_queryset(self):
+        return services.visible_categories_for(self.request.user)
+
     def _require_reapproval(self, plan_id, serializer=None):
-        plan = BudgetPlan.objects.select_for_update().get(pk=plan_id)
+        plan = BudgetPlan.all_objects.select_for_update().get(pk=plan_id)
+        _assert_budget_owner(
+            self.request.user, plan.tenant_id,
+            "Only the organisation that owns this project can manage its budget categories.",
+        )
         if serializer:
             serializer.validate({**serializer.validated_data, "plan": plan})
         plan.is_approved, plan.approved_by, plan.approved_at = False, None, None
@@ -125,12 +164,32 @@ class ExpenseViewSet(TenantScopedModelViewSet):
     filterset_fields = ["project", "category"]
     search_fields = ["description"]
     ordering_fields = ["expense_date", "amount", "created_at"]
+    # Expenses are the shared project ledger: the client, contractor and
+    # consultant all see the spend recorded against a project they collaborate
+    # on, so a site engineer's expense reaches the supervising consultant.
+    cross_tenant_shared = True
     role_permissions = {
         "create": EXPENSE_WRITE_ROLES,
         "update": EXPENSE_WRITE_ROLES,
         "partial_update": EXPENSE_WRITE_ROLES,
         "destroy": BUDGET_APPROVE_ROLES,
     }
+
+    def get_queryset(self):
+        return services.visible_expenses_for(self.request.user).select_related(
+            "project", "category", "recorded_by"
+        )
+
+    def _assert_can_modify(self, expense):
+        user = self.request.user
+        if getattr(user, "is_super_admin", False):
+            return
+        owner_tenant_id = expense.tenant_id
+        recorder_tenant_id = expense.recorded_by.tenant_id if expense.recorded_by_id else None
+        if user.tenant_id not in {owner_tenant_id, recorder_tenant_id}:
+            raise TenantIsolationError(
+                detail="Only the project owner or the recording organisation can change this expense."
+            )
 
     @extend_schema(request=ExpenseSerializer, responses=ExpenseSerializer)
     def perform_create(self, serializer):
@@ -153,7 +212,10 @@ class ExpenseViewSet(TenantScopedModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        instance = self.get_queryset().select_for_update().get(pk=serializer.instance.pk)
+        # No select_related here: locking a query with nullable outer joins is
+        # rejected by PostgreSQL.
+        instance = services.visible_expenses_for(self.request.user).select_for_update().get(pk=serializer.instance.pk)
+        self._assert_can_modify(instance)
         data = serializer.validated_data
         expense = services.record_expense(
             project=instance.project, user=self.request.user, instance=instance,
@@ -163,3 +225,7 @@ class ExpenseViewSet(TenantScopedModelViewSet):
         )
         serializer.instance = expense
         self._audit("update", expense)
+
+    def perform_destroy(self, instance):
+        self._assert_can_modify(instance)
+        super().perform_destroy(instance)

@@ -33,7 +33,10 @@ class BudgetPlan(TenantAwareModel):
 
     @property
     def total_spent(self):
-        total = self.project.expenses.aggregate(s=Sum("amount"))["s"]
+        # Aggregate across every tenant's rows: an expense recorded by a
+        # collaborating contractor/site engineer on this project is still spend
+        # against the owner's budget plan.
+        total = Expense.all_objects.filter(project_id=self.project_id).aggregate(s=Sum("amount"))["s"]
         return total or Decimal("0.00")
 
     @property
@@ -57,7 +60,7 @@ class BudgetCategory(TenantAwareModel):
 
     @property
     def actual_spent(self):
-        total = self.expenses.aggregate(s=Sum("amount"))["s"]
+        total = Expense.all_objects.filter(category_id=self.pk).aggregate(s=Sum("amount"))["s"]
         return total or Decimal("0.00")
 
     @property

@@ -7,8 +7,42 @@ from decimal import Decimal
 from django.db import transaction
 
 from apps.common.exceptions import BusinessRuleError, BudgetConfirmationRequired, TenantIsolationError
+from apps.common.tenant_context import bypass_tenant_scope
+from apps.projects.services import assert_project_visible, visible_projects_for
 
 from .models import BudgetCategory, BudgetPlan, Expense
+
+
+def visible_plans_for(user):
+    """Budget plans for any project visible to the user (shared project view)."""
+    if getattr(user, "is_super_admin", False):
+        with bypass_tenant_scope():
+            return BudgetPlan.all_objects.all()
+    project_ids = visible_projects_for(user).values_list("id", flat=True)
+    return BudgetPlan.all_objects.filter(project_id__in=project_ids)
+
+
+def visible_categories_for(user):
+    """Budget categories for any project visible to the user."""
+    if getattr(user, "is_super_admin", False):
+        with bypass_tenant_scope():
+            return BudgetCategory.all_objects.all()
+    project_ids = visible_projects_for(user).values_list("id", flat=True)
+    return BudgetCategory.all_objects.filter(plan__project_id__in=project_ids)
+
+
+def visible_expenses_for(user):
+    """Expenses recorded on any project visible to the user.
+
+    A project's spend is part of the shared project record: the client owns
+    the budget, the contractor's site engineer records field costs and the
+    consultant supervises both, so all three tenants see the same ledger.
+    """
+    if getattr(user, "is_super_admin", False):
+        with bypass_tenant_scope():
+            return Expense.all_objects.all()
+    project_ids = visible_projects_for(user).values_list("id", flat=True)
+    return Expense.all_objects.filter(project_id__in=project_ids)
 
 
 @transaction.atomic
@@ -24,12 +58,11 @@ def record_expense(*, project, amount, expense_date, description="", category=No
     amount = Decimal(str(amount))
     if amount <= 0:
         raise BusinessRuleError(detail="Expense amount must be greater than zero.")
-    from apps.projects.services import assert_project_visible
     assert_project_visible(user, project)
-    if category and (category.tenant_id != user.tenant_id or category.plan.project_id != project.pk):
-        raise TenantIsolationError(detail="The category must belong to your organisation and this project.")
-    plan = BudgetPlan.objects.select_for_update().filter(project=project).first()
-    if project.tenant_id == user.tenant_id and (plan is None or not plan.is_approved):
+    if category and (category.tenant_id != project.tenant_id or category.plan.project_id != project.pk):
+        raise TenantIsolationError(detail="The category must belong to this project's budget.")
+    plan = BudgetPlan.all_objects.select_for_update().filter(project=project).first()
+    if plan is None or not plan.is_approved:
         raise BusinessRuleError(detail="Approve this project's budget plan before recording expenses.")
 
     previous = instance.amount if instance else Decimal("0")
@@ -37,7 +70,7 @@ def record_expense(*, project, amount, expense_date, description="", category=No
 
     over_budget = False
     if category is not None:
-        category = BudgetCategory.objects.select_for_update().get(pk=category.pk)
+        category = BudgetCategory.all_objects.select_for_update().get(pk=category.pk)
         remaining = category.remaining + (previous if instance and instance.category_id == category.pk else 0)
         if amount > remaining and not force:
             raise BudgetConfirmationRequired(
@@ -52,7 +85,9 @@ def record_expense(*, project, amount, expense_date, description="", category=No
         raise BudgetConfirmationRequired(detail="This expense exceeds the remaining project budget. Confirm to record it anyway.")
 
     values = dict(
-        tenant_id=user.tenant_id,
+        # Financial records belong to the tenant that owns the project, even
+        # when a collaborating tenant's site engineer records them.
+        tenant_id=project.tenant_id,
         project=project,
         category=category,
         amount=amount,
@@ -62,7 +97,8 @@ def record_expense(*, project, amount, expense_date, description="", category=No
         recorded_by=user,
     )
     if instance is None:
-        expense = Expense.objects.create(**values)
+        expense = Expense.all_objects.create(**values)
+        _notify_consultant(project=project, expense=expense, user=user)
     else:
         for key, value in values.items():
             if key != "recorded_by":
@@ -74,17 +110,40 @@ def record_expense(*, project, amount, expense_date, description="", category=No
     return expense
 
 
+def _notify_consultant(*, project, expense, user):
+    """Tell the supervising consultant about an expense from the field team."""
+    # Only collaborating tenants' field staff (e.g. the contractor's site
+    # engineer) raise this alert; the owner's own entries and settlement
+    # postings stay in the owner's feed.
+    if (not project.consultant_tenant_id
+            or user.tenant_id in {project.consultant_tenant_id, project.tenant_id}):
+        return
+    from apps.notifications.services import notify
+
+    recorded_by = getattr(user, "full_name", "") or "A project member"
+    notify(
+        tenant_id=project.consultant_tenant_id,
+        title="Expense recorded",
+        message=(
+            f"{recorded_by} recorded an expense of {expense.amount} on "
+            f"'{project.name}'."
+        ),
+        level="info",
+        link=f"/expenses?project={project.id}",
+    )
+
+
 def _maybe_alert(*, project, category, over_budget, user):
     """Emit an in-app notification when spend crosses the alert threshold."""
     from apps.notifications.services import notify
 
-    plan = BudgetPlan.objects.filter(project=project).first()
+    plan = BudgetPlan.all_objects.filter(project=project).first()
     if plan is None:
         return
 
     if over_budget:
         notify(
-            tenant_id=user.tenant_id,
+            tenant_id=project.tenant_id,
             recipient=project.manager,
             title="Budget exceeded",
             message=(
@@ -101,7 +160,7 @@ def _maybe_alert(*, project, category, over_budget, user):
         consumed_pct = (category.actual_spent / category.planned_amount) * 100
         if consumed_pct >= plan.alert_threshold_percent:
             notify(
-                tenant_id=user.tenant_id,
+                tenant_id=project.tenant_id,
                 recipient=project.manager,
                 title="Budget threshold reached",
                 message=(
@@ -112,7 +171,7 @@ def _maybe_alert(*, project, category, over_budget, user):
                 link=f"/expenses?project={project.id}",
             )
     elif plan.total_amount > 0 and plan.total_spent / plan.total_amount * 100 >= plan.alert_threshold_percent:
-        notify(tenant_id=user.tenant_id, title="Budget threshold reached", level="warning",
+        notify(tenant_id=project.tenant_id, title="Budget threshold reached", level="warning",
                message=f"Project '{project.name}' has reached its budget warning threshold.",
                link=f"/expenses?project={project.id}")
 
@@ -120,7 +179,7 @@ def _maybe_alert(*, project, category, over_budget, user):
 def budget_summary(plan: BudgetPlan):
     """Return a planned-vs-actual summary for a budget plan (FREQ-6/FREQ-9)."""
     categories = []
-    for category in plan.categories.all():
+    for category in BudgetCategory.all_objects.filter(plan=plan):
         categories.append(
             {
                 "id": category.id,

@@ -12,7 +12,7 @@ class PrivateMediaView(APIView):
     def get(self, request, path):
         from apps.accounts.models import User
         from apps.documents.models import Document
-        from apps.budget.models import Expense
+        from apps.budget.services import visible_expenses_for
         from apps.bidding.models import Contract
         from apps.bidding.services import visible_bids_for, visible_proposals_for
 
@@ -23,7 +23,7 @@ class PrivateMediaView(APIView):
         if user.tenant_id:
             sources += [
                 (Document.all_objects.filter(tenant_id=user.tenant_id), "file"),
-                (Expense.all_objects.filter(tenant_id=user.tenant_id), "receipt"),
+                (visible_expenses_for(user), "receipt"),
                 (visible_bids_for(user), "boq_file"), (visible_bids_for(user), "spec_file"),
                 (visible_bids_for(user), "drawing_file"),
                 (visible_proposals_for(user), "supporting_doc"),

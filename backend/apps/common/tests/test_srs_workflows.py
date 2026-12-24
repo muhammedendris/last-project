@@ -237,6 +237,46 @@ class SRSWorkflowTests(TestCase):
         response = self.api.patch("/api/v1/budget/plans/" + str(self.plan.pk) + "/", {"total_amount": "-1", "alert_threshold_percent": 101}, format="json")
         self.assertEqual(response.status_code, 400)
 
+    def test_site_engineer_expense_uses_project_categories_and_reaches_consultant(self):
+        # The contractor's site engineer can read the client's plan and its
+        # categories for the shared project (so the Category select is usable).
+        self.as_user(self.engineer)
+        plans = self.api.get("/api/v1/budget/plans/", {"project": self.project.pk})
+        self.assertEqual(plans.status_code, 200, plans.data)
+        self.assertEqual(plans.data["count"], 1)
+        self.assertEqual([c["name"] for c in plans.data["results"][0]["categories"]], ["Works"])
+
+        created = self.post("budget/expenses/", {
+            "project": self.project.pk, "category": self.category.pk,
+            "amount": "120.00", "expense_date": str(self.today),
+            "description": "Cement delivery",
+        }, user=self.engineer)
+        expense = Expense.all_objects.get(pk=created["id"])
+        self.assertEqual(expense.tenant_id, self.owner.id)
+        self.assertEqual(expense.recorded_by_id, self.engineer.id)
+        self.assertEqual(self.plan.total_spent, Decimal("120.00"))
+        self.assertEqual(self.category.actual_spent, Decimal("120.00"))
+
+        # The supervising consultant sees the expense and is notified about it.
+        self.as_user(self.consultant)
+        listed = self.api.get("/api/v1/budget/expenses/", {"project": self.project.pk})
+        self.assertEqual(listed.status_code, 200, listed.data)
+        self.assertEqual([row["id"] for row in listed.data["results"]], [expense.id])
+        self.assertTrue(Notification.all_objects.filter(
+            tenant_id=self.consultancy.id, title="Expense recorded").exists())
+
+    def test_collaborators_cannot_change_client_budget(self):
+        self.as_user(self.contractor)
+        response = self.api.patch(f"/api/v1/budget/plans/{self.plan.pk}/",
+                                  {"total_amount": "1500"}, format="json")
+        self.assertEqual(response.status_code, 403, response.data)
+        response = self.api.post(f"/api/v1/budget/plans/{self.plan.pk}/approve/", {}, format="json")
+        self.assertEqual(response.status_code, 403, response.data)
+        response = self.api.post("/api/v1/budget/categories/",
+                                 {"plan": self.plan.pk, "name": "Sneaky", "planned_amount": "10"},
+                                 format="json")
+        self.assertIn(response.status_code, (400, 403), response.data)
+
     def test_material_out_requires_visible_destination_and_stock(self):
         material = Material.all_objects.create(tenant=self.builder, name="Cement", unit="bag", balance=10, min_threshold=5)
         self.post("materials/movements/", {"material": material.pk, "quantity": "2", "movement_type": "out"}, 400, self.engineer)
