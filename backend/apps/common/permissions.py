@@ -39,6 +39,23 @@ def _active_user(request):
     return None
 
 
+def _role_allowed(user, roles):
+    """Case/whitespace-tolerant role membership test.
+
+    Role values are normally canonical ``Role`` strings, but legacy or
+    hand-edited rows can carry stray casing or spacing; comparing a normalised
+    value avoids spurious "required role" denials for an otherwise correctly
+    assigned user.
+    """
+    def normalise(value):
+        return "_".join(str(value or "").strip().lower().replace("-", " ").split())
+
+    role = normalise(getattr(user, "role", ""))
+    if not role:
+        return False
+    return any(role == normalise(item) for item in roles)
+
+
 class ReadOnlyRoleGuard(BasePermission):
     """Confine strictly-read-only roles (Client View-only) to safe methods.
 
@@ -117,11 +134,23 @@ class RoleBasedAccessPermission(BasePermission):
             action = getattr(view, "action", None)
             allowed = role_map.get(action, role_map.get("default"))
             if allowed is not None:
-                return user.role in set(allowed)
+                if _role_allowed(user, allowed):
+                    return True
+                self.message = (
+                    f"You do not have the required role to perform this action "
+                    f"(your role: {getattr(user, 'role', None) or 'none'})."
+                )
+                return False
 
         allowed_roles = getattr(view, "allowed_roles", None)
         if allowed_roles is not None:
-            return user.role in set(allowed_roles)
+            if _role_allowed(user, allowed_roles):
+                return True
+            self.message = (
+                f"You do not have the required role to perform this action "
+                f"(your role: {getattr(user, 'role', None) or 'none'})."
+            )
+            return False
 
         return True
 
@@ -168,7 +197,12 @@ class HasExactRole(BasePermission):
             return False
         if getattr(user, "is_super_admin", False):
             return True
-        return getattr(user, "role", None) in self.required_roles
+        if _role_allowed(user, self.required_roles):
+            return True
+        self.message = (
+            f"{self.message} (your role: {getattr(user, 'role', None) or 'none'})"
+        )
+        return False
 
 
 class IsSiteEngineer(HasExactRole):
