@@ -118,18 +118,64 @@ def create_checkout_session(tenant, plan_code, provider=PaymentProvider.CHAPA, u
 
 
 # --------------------------------------------------------------------- Chapa
+def _chapa_secret_key():
+    """Return the configured Chapa secret key, sanitised.
+
+    Environment values are often pasted with surrounding quotes, a trailing
+    newline, or an accidental ``Bearer `` prefix. Chapa rejects all of those as
+    an invalid API key, so normalise before building the auth header.
+    """
+    key = str(getattr(settings, "CHAPA_SECRET_KEY", "") or "").strip()
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+        key = key[1:-1].strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return key
+
+
+def _chapa_base_url():
+    url = str(getattr(settings, "CHAPA_BASE_URL", "") or "https://api.chapa.co/v1").strip()
+    return url.rstrip("/") or "https://api.chapa.co/v1"
+
+
+def _chapa_key_kind(key):
+    """Describe the configured key without ever logging its value."""
+    if key.startswith("CHASECK_TEST-"):
+        return "test secret key"
+    if key.startswith("CHASECK-"):
+        return "live secret key"
+    if key.startswith("CHAPUBK_TEST-"):
+        return "TEST PUBLIC key (wrong — CHAPA_SECRET_KEY must be the secret key)"
+    if key.startswith("CHAPUBK-"):
+        return "LIVE PUBLIC key (wrong — CHAPA_SECRET_KEY must be the secret key)"
+    return "unrecognised key format"
+
+
 def _chapa_headers():
     return {
-        "Authorization": f"Bearer {settings.CHAPA_SECRET_KEY}",
+        "Authorization": f"Bearer {_chapa_secret_key()}",
         "Content-Type": "application/json",
     }
 
 
 def _require_chapa_config():
-    if not settings.CHAPA_SECRET_KEY:
+    key = _chapa_secret_key()
+    if not key:
         raise BusinessRuleError(
             detail="Chapa is not configured on this server. Set CHAPA_SECRET_KEY "
                    "(the CHASECK… secret key) in the backend environment."
+        )
+    if key.startswith("CHAPUBK"):
+        raise BusinessRuleError(
+            detail="CHAPA_SECRET_KEY is set to a Chapa PUBLIC key (CHAPUBK…). "
+                   "Use the SECRET key from the Chapa dashboard instead: "
+                   "CHASECK_TEST-… for test mode or CHASECK-… for live."
+        )
+    if not key.startswith("CHASECK"):
+        raise BusinessRuleError(
+            detail="CHAPA_SECRET_KEY does not look like a Chapa secret key "
+                   "(expected CHASECK_TEST-… or CHASECK-…). Check the value set "
+                   "on the backend environment."
         )
 
 
@@ -218,7 +264,7 @@ def _create_chapa_session(tenant, plan, user=None):
 
     try:
         response = requests.post(
-            f"{settings.CHAPA_BASE_URL}/transaction/initialize",
+            f"{_chapa_base_url()}/transaction/initialize",
             json=payload,
             headers=_chapa_headers(),
             timeout=settings.CHAPA_TIMEOUT_SECONDS,
@@ -235,11 +281,18 @@ def _create_chapa_session(tenant, plan, user=None):
     if response.status_code >= 400 or not checkout_url:
         _fail(txn, body)
         logger.warning(
-            "Chapa rejected initialize for %s (HTTP %s): %s", tx_ref, response.status_code, body
+            "Chapa rejected initialize for %s (HTTP %s, key=%s): %s",
+            tx_ref, response.status_code, _chapa_key_kind(_chapa_secret_key()), body,
         )
-        raise BusinessRuleError(
-            detail=body.get("message") or "Chapa rejected the payment request."
-        )
+        message = body.get("message") or "Chapa rejected the payment request."
+        if "api key" in message.lower() or response.status_code in (401, 403):
+            message = (
+                f"{message} The backend sent a {_chapa_key_kind(_chapa_secret_key())}. "
+                "Check CHAPA_SECRET_KEY on the backend service (secret key, no "
+                "quotes or spaces), and confirm the Chapa business is active for "
+                "that key's mode (test keys start with CHASECK_TEST-)."
+            )
+        raise BusinessRuleError(detail=message)
 
     txn.checkout_url = checkout_url
     txn.raw_response = body
@@ -295,7 +348,7 @@ def verify_chapa_payment(tx_ref, expected_tenant_id=None):
 
     try:
         response = requests.get(
-            f"{settings.CHAPA_BASE_URL}/transaction/verify/{tx_ref}",
+            f"{_chapa_base_url()}/transaction/verify/{tx_ref}",
             headers=_chapa_headers(),
             timeout=settings.CHAPA_TIMEOUT_SECONDS,
         )

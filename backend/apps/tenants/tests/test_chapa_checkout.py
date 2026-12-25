@@ -11,7 +11,7 @@ from apps.tenants.models import ChapaTransaction, SubscriptionPlan, Tenant
 from apps.tenants.services import get_or_create_subscription
 
 
-@override_settings(CHAPA_SECRET_KEY="test-key", BACKEND_URL="http://localhost:8000")
+@override_settings(CHAPA_SECRET_KEY="CHASECK_TEST-test-key", BACKEND_URL="http://localhost:8000")
 class ChapaCheckoutTests(TestCase):
     def setUp(self):
         self.tenant = Tenant.objects.create(name="Checkout Test", tenant_type=TenantType.CLIENT)
@@ -77,3 +77,25 @@ class ChapaCheckoutTests(TestCase):
         with self.assertRaises(TenantIsolationError):
             billing.verify_chapa_payment(txn.tx_ref, expected_tenant_id=self.tenant.id + 1)
         verify.assert_not_called()
+
+    @override_settings(CHAPA_SECRET_KEY='  "Bearer CHASECK_TEST-quoted-key"  ')
+    @patch("apps.tenants.billing.requests.post")
+    def test_initialize_strips_quotes_whitespace_and_bearer_prefix(self, initialize):
+        initialize.return_value = Mock(status_code=200, json=Mock(return_value={
+            "status": "success", "data": {"checkout_url": "https://checkout.chapa.test/pay"},
+        }))
+        billing.start_plan_change(self.tenant, self.plan.code)
+        self.assertEqual(
+            initialize.call_args.kwargs["headers"]["Authorization"],
+            "Bearer CHASECK_TEST-quoted-key",
+        )
+
+    @override_settings(CHAPA_SECRET_KEY="CHAPUBK_TEST-public-key")
+    @patch("apps.tenants.billing.requests.post")
+    def test_public_key_in_secret_setting_is_rejected_clearly(self, initialize):
+        from apps.common.exceptions import BusinessRuleError
+
+        with self.assertRaises(BusinessRuleError) as caught:
+            billing.start_plan_change(self.tenant, self.plan.code)
+        self.assertIn("PUBLIC key", str(caught.exception.detail))
+        initialize.assert_not_called()

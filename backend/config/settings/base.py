@@ -291,14 +291,26 @@ STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET", default="")
 # ``transaction/initialize`` and ``transaction/verify``, so it must never leave
 # the server. The public key (``CHAPUBK…``) is only for Chapa's client-side
 # inline widget and cannot initialise or verify a payment.
-CHAPA_SECRET_KEY = env("CHAPA_SECRET_KEY", default="")
-CHAPA_PUBLIC_KEY = env("CHAPA_PUBLIC_KEY", default="")
-CHAPA_BASE_URL = env("CHAPA_BASE_URL", default="https://api.chapa.co/v1")
+def _clean_env(name, default=""):
+    """Read an env var stripped of stray whitespace and surrounding quotes.
+
+    Values pasted into hosting dashboards (Render, etc.) often keep a trailing
+    newline or quotes; Chapa treats those as an invalid API key.
+    """
+    value = str(env(name, default=default) or "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
+
+
+CHAPA_SECRET_KEY = _clean_env("CHAPA_SECRET_KEY")
+CHAPA_PUBLIC_KEY = _clean_env("CHAPA_PUBLIC_KEY")
+CHAPA_BASE_URL = _clean_env("CHAPA_BASE_URL", default="https://api.chapa.co/v1").rstrip("/") or "https://api.chapa.co/v1"
 CHAPA_TIMEOUT_SECONDS = env.int("CHAPA_TIMEOUT_SECONDS", default=20)
 # Chapa DNS-validates the payer's email, so the demo dataset's unroutable
 # ``…@acme.demo`` addresses are rejected. Receipts fall back to this address
 # when the acting user's own domain cannot resolve; blank omits the field.
-CHAPA_FALLBACK_EMAIL = env("CHAPA_FALLBACK_EMAIL", default="")
+CHAPA_FALLBACK_EMAIL = _clean_env("CHAPA_FALLBACK_EMAIL")
 
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
 # Publicly reachable base URL of this API — used to build the provider

@@ -131,7 +131,7 @@ class PlatformAdministrationTests(TestCase):
             self.assertEqual(self.api.patch(f"/api/v1/platform/plans/{plan.pk}/", data, format="json").status_code, 400)
         self.assertEqual(self.api.delete(f"/api/v1/platform/plans/{plan.pk}/").status_code, 405)
 
-    @override_settings(CHAPA_SECRET_KEY="test-key")
+    @override_settings(CHAPA_SECRET_KEY="CHASECK_TEST-test-key")
     @patch("apps.tenants.billing.requests.get")
     def test_retired_tier_honours_verified_existing_checkout(self, verify):
         from apps.tenants import billing
