@@ -131,6 +131,7 @@ class SRSWorkflowTests(TestCase):
     def test_project_creation_budget_and_optimistic_edit(self):
         project = self.post("projects/", {"name": "New project", "start_date": str(self.today), "end_date": str(self.today), "budget_total": "500"}, user=self.admin)
         self.assertTrue(BudgetPlan.all_objects.filter(project_id=project["id"], total_amount=500).exists())
+        self.assertEqual(BudgetCategory.all_objects.filter(plan__project_id=project["id"], name="General").count(), 1)
         path = "/api/v1/projects/" + str(project["id"]) + "/"
         response = self.api.patch(path, {"name": "Edited project", "row_version": project["row_version"]}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
@@ -417,6 +418,27 @@ class SRSWorkflowTests(TestCase):
         self.assertEqual(project.status, "in_progress")
         self.assertEqual(project.contractor_tenant_id, self.builder.pk)
         self.assertEqual(project.consultant_tenant_id, self.consultancy.pk)
+
+        # An awarded bid gets an approved plan with a default category, so the
+        # winning contractor's site engineer can record an expense right away.
+        plan = BudgetPlan.all_objects.get(project=project)
+        self.assertTrue(plan.is_approved)
+        self.assertEqual([c.name for c in BudgetCategory.all_objects.filter(plan=plan)], ["General"])
+        self.post("budget/expenses/", {"project": project.pk, "amount": "50",
+            "expense_date": str(self.today)}, user=self.engineer)
+
+    def test_expense_without_category_gets_default_category(self):
+        # A plan with no categories still accepts an uncategorised expense and
+        # gains a default "General" category.
+        empty_project = Project.all_objects.create(tenant=self.owner, name="Uncategorised project",
+            start_date=self.today, end_date=self.today, status="in_progress",
+            contractor_tenant=self.builder, consultant_tenant=self.consultancy, budget_total=500)
+        empty_plan = BudgetPlan.all_objects.create(tenant=self.owner, project=empty_project,
+            total_amount=500, is_approved=True)
+        created = self.post("budget/expenses/", {"project": empty_project.pk, "amount": "50",
+            "expense_date": str(self.today)}, user=self.engineer)
+        self.assertEqual(created["category_name"], "General")
+        self.assertEqual([c.name for c in BudgetCategory.all_objects.filter(plan=empty_plan)], ["General"])
 
     def test_certificate_full_partial_approval_and_single_disbursement(self):
         cert = self.certificate()

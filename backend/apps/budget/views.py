@@ -83,8 +83,10 @@ class BudgetPlanViewSet(TenantScopedModelViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        project = serializer.instance.project
-        project.budget_total = serializer.instance.total_amount
+        plan = serializer.instance
+        services.ensure_default_categories(plan)
+        project = plan.project
+        project.budget_total = plan.total_amount
         project.save(update_fields=["budget_total", "updated_at"])
 
     def perform_destroy(self, instance):

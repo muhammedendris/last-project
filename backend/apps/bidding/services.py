@@ -153,10 +153,15 @@ def award_bid(*, bid, proposal_id, contract_file=None, contract_value=None,
         budget_total=value,
     )
 
-    # 2. Seed a budget plan from the contract value (SRS §3.7.2).
-    BudgetPlan.objects.create(
-        tenant_id=bid.tenant_id, project=project, total_amount=value
+    # 2. Seed a budget plan from the contract value (SRS §3.7.2). The contract
+    # is signed at award, so the plan is approved and gets a default category
+    # that field staff can immediately book expenses against.
+    plan = BudgetPlan.objects.create(
+        tenant_id=bid.tenant_id, project=project, total_amount=value,
+        is_approved=True, approved_at=timezone.now(),
     )
+    from apps.budget.services import ensure_default_categories
+    ensure_default_categories(plan)
 
     # 3. Record the contract.
     contract = Contract.objects.create(

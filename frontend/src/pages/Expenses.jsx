@@ -173,8 +173,8 @@ export default function Expenses() {
             {canExpense && <>
             <div>
               <label className="label">Category</label>
-              <select className="input" value={form.category} onChange={update("category")} disabled={!categories.length}>
-                <option value="">{categories.length ? "Uncategorised" : "No budget plan / categories"}</option>
+              <select className="input" value={form.category} onChange={update("category")} disabled={!plan}>
+                <option value="">{categories.length ? "Uncategorised" : plan ? "Uncategorised (general budget)" : "No budget plan"}</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>

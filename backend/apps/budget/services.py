@@ -15,6 +15,26 @@ from apps.projects.services import assert_project_visible, visible_projects_for
 from .constants import ExpenseStatus
 from .models import BudgetCategory, BudgetPlan, Expense
 
+DEFAULT_CATEGORY_NAME = "General"
+
+
+def ensure_default_categories(plan):
+    """Give a plan at least one spendable category.
+
+    A budget plan created from a project/contract value starts with no
+    categories, which leaves field staff (the Site Engineer) unable to pick a
+    category when recording an expense. Seed a single "General" category that
+    holds the whole plan amount so every approved plan is immediately usable.
+    """
+    if BudgetCategory.all_objects.filter(plan=plan).exists():
+        return
+    BudgetCategory.all_objects.create(
+        tenant_id=plan.tenant_id,
+        plan=plan,
+        name=DEFAULT_CATEGORY_NAME,
+        planned_amount=plan.total_amount,
+    )
+
 
 def visible_plans_for(user):
     """Budget plans for any project visible to the user (shared project view)."""
@@ -67,6 +87,7 @@ def record_expense(*, project, amount, expense_date, description="", category=No
     plan = BudgetPlan.all_objects.select_for_update().filter(project=project).first()
     if plan is None or not plan.is_approved:
         raise BusinessRuleError(detail="Approve this project's budget plan before recording expenses.")
+    ensure_default_categories(plan)
 
     previous = instance.amount if instance else Decimal("0")
     total_over = bool(plan and amount > plan.total_remaining + previous)

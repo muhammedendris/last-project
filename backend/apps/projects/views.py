@@ -69,7 +69,9 @@ class ProjectViewSet(TenantScopedModelViewSet):
         instance = serializer.save(tenant_id=self.request.user.tenant_id)
         if instance.budget_total is not None:
             from apps.budget.models import BudgetPlan
-            BudgetPlan.objects.create(tenant_id=instance.tenant_id, project=instance, total_amount=instance.budget_total)
+            from apps.budget.services import ensure_default_categories
+            plan = BudgetPlan.objects.create(tenant_id=instance.tenant_id, project=instance, total_amount=instance.budget_total)
+            ensure_default_categories(plan)
         self._audit("create", instance)
 
     @extend_schema(request=TransitionSerializer, responses=ProjectSerializer)
