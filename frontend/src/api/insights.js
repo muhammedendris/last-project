@@ -9,9 +9,9 @@ export function useDashboard() {
   });
 }
 
-export function useRecommendations({ type, project, severity, limit = 12, offset = 0 } = {}) {
+export function useRecommendations({ type, project, severity, limit = 12, offset = 0, refresh = 0 } = {}) {
   return useQuery({
-    queryKey: ["recommendations", type ?? null, project ?? null, severity ?? null, limit, offset],
+    queryKey: ["recommendations", type ?? null, project ?? null, severity ?? null, limit, offset, refresh],
     refetchOnWindowFocus: true,
     refetchInterval: type === "ai" ? false : 60_000,
     queryFn: async ({ signal }) => {
@@ -21,6 +21,7 @@ export function useRecommendations({ type, project, severity, limit = 12, offset
       if (type) params.type = type;
       if (project) params.project = project;
       if (severity) params.severity = severity;
+      if (refresh > 0) params.refresh = "true";
       return (await api.get("/recommendations/", { params, signal })).data;
     },
   });

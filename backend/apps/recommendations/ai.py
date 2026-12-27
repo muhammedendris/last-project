@@ -26,9 +26,12 @@ The LLM is strictly optional and never on the critical path:
 Results are cached per tenant *and per provider/model*, so switching either one
 does not keep serving the previous provider's commentary.
 """
+import hashlib
 import json
 import logging
 import time
+import urllib.error
+import urllib.request
 
 from django.conf import settings
 from django.core.cache import cache
@@ -41,6 +44,11 @@ logger = logging.getLogger("wcpms")
 # briefly so a transient outage does not suppress insights for long.
 _CACHE_TTL_SECONDS = 60 * 60
 _EMPTY_TTL_SECONDS = 60
+_STATUS_TTL_SECONDS = 15 * 60
+
+# Process-local fallback for the last AI status when the cache backend is
+# unavailable or restarted between the generation and the response read.
+_last_status = None
 
 # Hard caps to keep responses cheap, fast and well-formed.
 _MAX_INSIGHTS = 3
@@ -66,6 +74,8 @@ _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 _GEMINI_ATTEMPTS = 3
 _RETRY_BACKOFF_SECONDS = 0.8
+# Models that are not chat models / cannot generate JSON insights.
+_GEMINI_SKIP_TOKENS = ("embedding", "aqa", "imagen", "image", "tts", "audio", "live", "veo", "robotics")
 
 _SYSTEM_PROMPT = (
     "You are a portfolio advisor for a construction project management system. "
@@ -79,27 +89,96 @@ _SYSTEM_PROMPT = (
 )
 
 
+class _ProviderError(Exception):
+    """A provider call failed in a way worth reporting to the UI."""
+
+    def __init__(self, status=None, detail="", reason="provider_error"):
+        super().__init__(detail or reason)
+        self.status = status
+        self.detail = detail
+        self.reason = reason
+
+
+def _clean_key(value):
+    """Strip stray quotes/whitespace pasted into hosting dashboards."""
+    key = str(value or "").strip()
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+        key = key[1:-1].strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return key
+
+
 def _active_provider():
     """Return ``(provider, api_key, model)`` for the configured LLM, or ``None``.
 
     Gemini wins when both keys are present: it is the one that works out of the
     box, since it needs no extra package.
     """
-    gemini_key = getattr(settings, "GEMINI_API_KEY", "")
+    gemini_key = _clean_key(getattr(settings, "GEMINI_API_KEY", ""))
     if gemini_key:
-        model = getattr(settings, "GEMINI_MODEL", "") or "gemini-flash-latest"
+        model = (getattr(settings, "GEMINI_MODEL", "") or "gemini-flash-latest").strip()
         return "gemini", gemini_key, model
-    openai_key = getattr(settings, "OPENAI_API_KEY", "")
+    openai_key = _clean_key(getattr(settings, "OPENAI_API_KEY", ""))
     if openai_key:
-        return "openai", openai_key, getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+        return "openai", openai_key, (getattr(settings, "OPENAI_MODEL", "gpt-4o-mini") or "gpt-4o-mini").strip()
     return None
 
 
-def generate_ai_insights(user):
+def _status_key(tenant_id, name, model):
+    return f"ai_insight_status:{tenant_id}:{name}:{model}"
+
+
+def _record_status(tenant_id, name, model, *, ok, reason, message, provider=None):
+    global _last_status
+    status = {
+        "ok": ok,
+        "reason": reason,
+        "message": message,
+        "provider": provider or name,
+        "model": model,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    _last_status = status
+    if tenant_id is not None and name:
+        try:
+            cache.set(_status_key(tenant_id, name, model), status, timeout=_STATUS_TTL_SECONDS)
+        except Exception:  # noqa: BLE001 — status reporting is best-effort
+            pass
+    return status
+
+
+def last_ai_status(user):
+    """Describe the most recent AI insight attempt for the caller's tenant."""
+    provider = _active_provider()
+    if provider is None:
+        return {"available": False, "ok": False, "reason": "no_provider",
+                "message": "No AI provider key is configured on the server. Set GEMINI_API_KEY or OPENAI_API_KEY on the backend.",
+                "provider": None, "model": None}
+    name, _key, model = provider
+    tenant_id = getattr(user, "tenant_id", None)
+    stored = None
+    if tenant_id is not None:
+        try:
+            stored = cache.get(_status_key(tenant_id, name, model))
+        except Exception:  # noqa: BLE001
+            stored = None
+    if stored is None and _last_status and _last_status.get("provider") == name and _last_status.get("model") == model:
+        stored = _last_status
+    base = {"available": True, "provider": name, "model": model}
+    if stored is None:
+        return {**base, "ok": False, "reason": "not_generated",
+                "message": "No AI insight has been generated yet. Open the AI insights filter or refresh insights."}
+    return {**base, **stored}
+
+
+def generate_ai_insights(user, *, force_refresh=False):
     """Return a list of AI insight cards for ``user`` (possibly empty).
 
     Safe to call unconditionally from the recommendation aggregator: it returns
-    ``[]`` whenever the LLM layer is disabled, unavailable or fails.
+    ``[]`` whenever the LLM layer is disabled, unavailable or fails. The last
+    attempt's outcome is recorded (``last_ai_status``) so the SPA can explain
+    *why* the feed is empty instead of a blanket "not available".
     """
     provider = _active_provider()
     if provider is None:
@@ -114,28 +193,51 @@ def generate_ai_insights(user):
     # Provider + model in the key so switching either one is picked up at once
     # instead of being masked by the previous provider's cached commentary.
     cache_key = f"ai_insight:{tenant_id}:{name}:{model}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
+    if not force_refresh:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     context = _context_for(user)
     if not context:
+        _record_status(tenant_id, name, model, ok=False, reason="no_context",
+                       message="No portfolio data is available yet to generate AI insights.")
         return []
 
     try:
         if name == "gemini":
-            payload = _call_gemini(context, api_key, model)
+            payload, finish = _call_gemini(context, api_key, model)
         else:
-            payload = _call_openai(context, api_key, model)
+            payload, finish = _call_openai(context, api_key, model), None
+    except _ProviderError as exc:
+        message = _provider_error_message(exc, name, model)
+        logger.warning("AI insight generation failed (%s/%s): %s %s", name, model, exc.reason, exc.detail[:200])
+        _record_status(tenant_id, name, model, ok=False, reason=exc.reason, message=message)
+        return []
     except Exception:  # noqa: BLE001 — the LLM must never break the endpoint.
         logger.warning(
             "AI insight generation failed (%s); using rule-based only.",
             name,
             exc_info=True,
         )
-        payload = ""
+        _record_status(tenant_id, name, model, ok=False, reason="provider_error",
+                       message="The AI provider could not be reached. Please try again.")
+        return []
 
     insights = _parse_insights(payload)
+    if insights:
+        _record_status(tenant_id, name, model, ok=True, reason="ok",
+                       message=f"{len(insights)} AI insight(s) generated.")
+    elif not payload:
+        _record_status(tenant_id, name, model, ok=False, reason="empty_response",
+                       message="The AI provider returned an empty response. Please try again.")
+    elif finish and finish not in {"STOP", "FINISH_REASON_STOP"}:
+        _record_status(tenant_id, name, model, ok=False, reason="truncated",
+                       message="The AI provider stopped before returning complete insights. Please try again.")
+    else:
+        _record_status(tenant_id, name, model, ok=False, reason="parse_error",
+                       message="The AI provider's response could not be read. Please try again.")
+
     cache.set(
         cache_key,
         insights,
@@ -144,64 +246,161 @@ def generate_ai_insights(user):
     return insights
 
 
+def _provider_error_message(exc, name, model):
+    status = exc.status
+    if status in (400, 401, 403) and ("api key" in exc.detail.lower() or "key" in exc.detail.lower() or status == 401):
+        return f"The {name} API key was rejected. Check {name.upper()}_API_KEY on the backend (valid key, no quotes or spaces)."
+    if status == 404 or exc.reason == "model_not_found":
+        return f"The configured {name} model '{model}' is not available for this API key. Set {name.upper()}_MODEL to an available model."
+    if status == 429:
+        return f"The {name} API rate limit was reached. Try again in a moment or upgrade the provider plan."
+    if status in _RETRYABLE_STATUS or exc.reason == "timeout":
+        return f"The {name} service is temporarily unavailable. Please try again shortly."
+    return "The AI provider could not be reached. Please try again."
+
+
+def _gemini_model_candidates(api_key, primary):
+    """Return the primary model plus an available flash fallback, if any."""
+    candidates = [primary]
+    cache_key = "ai_gemini_fallback:" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001
+        cached = None
+    if cached is not None:
+        if cached and cached not in candidates:
+            candidates.append(cached)
+        return candidates
+    fallback = ""
+    try:
+        request = urllib.request.Request(
+            _GEMINI_ENDPOINT,
+            headers={"x-goog-api-key": api_key},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=getattr(settings, "GEMINI_TIMEOUT_SECONDS", 20)) as response:
+            listing = json.load(response)
+        for item in listing.get("models") or []:
+            name = str(item.get("name", ""))
+            short = name.split("/", 1)[-1]
+            methods = item.get("supportedGenerationMethods") or []
+            lowered = short.lower()
+            if "generateContent" not in methods:
+                continue
+            if any(token in lowered for token in _GEMINI_SKIP_TOKENS):
+                continue
+            if short == primary:
+                continue
+            fallback = short
+            break
+    except Exception:  # noqa: BLE001 — fallback lookup is best-effort
+        fallback = ""
+    try:
+        cache.set(cache_key, fallback, timeout=60 * 60)
+    except Exception:  # noqa: BLE001
+        pass
+    if fallback:
+        candidates.append(fallback)
+    return candidates
+
+
+def _gemini_post(body, api_key, model, max_tokens):
+    request = urllib.request.Request(
+        f"{_GEMINI_ENDPOINT}/{model}:generateContent",
+        data=json.dumps({**body, "generationConfig": {**body["generationConfig"], "maxOutputTokens": max_tokens}}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    timeout = getattr(settings, "GEMINI_TIMEOUT_SECONDS", 20)
+    for attempt in range(1, _GEMINI_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:  # noqa: BLE001
+                pass
+            if exc.code in _RETRYABLE_STATUS and attempt < _GEMINI_ATTEMPTS:
+                logger.info(
+                    "Gemini returned %s; retrying once for AI insights.", exc.code
+                )
+                time.sleep(_RETRY_BACKOFF_SECONDS * attempt)
+                continue
+            reason = "model_not_found" if exc.code == 404 or (exc.code == 400 and "model" in detail.lower()) else "provider_error"
+            raise _ProviderError(exc.code, detail, reason=reason) from exc
+        except TimeoutError as exc:
+            raise _ProviderError(None, str(exc), reason="timeout") from exc
+        except urllib.error.URLError as exc:
+            if isinstance(getattr(exc, "reason", None), TimeoutError):
+                raise _ProviderError(None, str(exc), reason="timeout") from exc
+            raise _ProviderError(None, str(exc), reason="provider_error") from exc
+
+
 def _call_gemini(context, api_key, model):
-    """POST the aggregate snapshot to Gemini and return the raw JSON text.
+    """POST the aggregate snapshot to Gemini and return ``(raw JSON text, finishReason)``.
 
     Uses ``urllib`` rather than a Google SDK so the LLM layer adds no
     dependency, and passes the key in the ``x-goog-api-key`` header rather than
     the query string so it cannot leak into request logs.
     """
-    import urllib.error
-    import urllib.request
-
     body = {
         "system_instruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
         "contents": [{"parts": [{"text": _user_prompt(context)}]}],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "maxOutputTokens": _GEMINI_MAX_OUTPUT_TOKENS,
             "temperature": 0.3,
         },
     }
-    request = urllib.request.Request(
-        f"{_GEMINI_ENDPOINT}/{model}:generateContent",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-        method="POST",
-    )
-    timeout = getattr(settings, "GEMINI_TIMEOUT_SECONDS", 20)
-
-    for attempt in range(1, _GEMINI_ATTEMPTS + 1):
+    used_model = model
+    data = None
+    last_error = None
+    for candidate in _gemini_model_candidates(api_key, model):
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = json.load(response)
+            data = _gemini_post(body, api_key, candidate, _GEMINI_MAX_OUTPUT_TOKENS)
+            used_model = candidate
+            last_error = None
             break
-        except urllib.error.HTTPError as exc:
-            if exc.code in _RETRYABLE_STATUS and attempt < _GEMINI_ATTEMPTS:
-                logger.info(
-                    "Gemini returned %s; retrying once for AI insights.", exc.code
-                )
-                time.sleep(_RETRY_BACKOFF_SECONDS)
+        except _ProviderError as exc:
+            last_error = exc
+            if exc.reason == "model_not_found":
+                logger.warning("Gemini model '%s' unavailable for this key; trying fallback.", candidate)
                 continue
             raise
+    if data is None:
+        raise last_error or _ProviderError(reason="model_not_found")
 
     candidates = data.get("candidates") or []
     if not candidates:
         # A safety block or an empty completion — nothing to narrate.
         logger.warning("Gemini returned no candidates for AI insights.")
-        return ""
+        return "", None
     candidate = candidates[0]
     finish = candidate.get("finishReason")
+    parts = (candidate.get("content") or {}).get("parts") or []
+    text = "".join(part.get("text", "") for part in parts)
+
+    if finish == "MAX_TOKENS":
+        # Reasoning crowded out the JSON — retry once with double the budget.
+        logger.info("Gemini hit MAX_TOKENS for AI insights; retrying with a larger output budget.")
+        data = _gemini_post(body, api_key, used_model, _GEMINI_MAX_OUTPUT_TOKENS * 2)
+        candidates = data.get("candidates") or []
+        if candidates:
+            candidate = candidates[0]
+            finish = candidate.get("finishReason")
+            parts = (candidate.get("content") or {}).get("parts") or []
+            text = "".join(part.get("text", "") for part in parts)
+
     if finish and finish not in {"STOP", "FINISH_REASON_STOP"}:
         # MAX_TOKENS here means reasoning crowded out the JSON, which would
         # otherwise surface only as an unexplained parse failure downstream.
         logger.warning(
-            "Gemini stopped early for AI insights (finishReason=%s); "
+            "Gemini stopped early for AI insights (finishReason=%s, model=%s); "
             "raise _GEMINI_MAX_OUTPUT_TOKENS if this recurs.",
-            finish,
+            finish, used_model,
         )
-    parts = (candidate.get("content") or {}).get("parts") or []
-    return "".join(part.get("text", "") for part in parts)
+    return text, finish
 
 
 def _call_openai(context, api_key, model):
@@ -210,19 +409,25 @@ def _call_openai(context, api_key, model):
         import openai
     except ImportError:
         logger.warning("openai package not installed; skipping AI insights.")
-        return ""
+        raise _ProviderError(None, "openai package not installed", reason="provider_error")
 
     client = openai.OpenAI(api_key=api_key, timeout=settings.OPENAI_TIMEOUT_SECONDS)
-    response = client.chat.completions.create(
-        model=model,
-        response_format={"type": "json_object"},
-        max_tokens=_MAX_TOKENS,
-        temperature=0.3,
-        messages=[
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": _user_prompt(context)},
-        ],
-    )
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            response_format={"type": "json_object"},
+            max_tokens=_MAX_TOKENS,
+            temperature=0.3,
+            messages=[
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": _user_prompt(context)},
+            ],
+        )
+    except Exception as exc:  # noqa: BLE001 — normalise provider errors
+        status = getattr(exc, "status_code", None)
+        detail = str(exc)
+        reason = "model_not_found" if status == 404 else "provider_error"
+        raise _ProviderError(status, detail, reason=reason) from exc
     return response.choices[0].message.content or ""
 
 

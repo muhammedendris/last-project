@@ -20,6 +20,7 @@ class RecommendationQuerySerializer(serializers.Serializer):
     project_id = serializers.IntegerField(required=False, min_value=1)
     severity = serializers.ChoiceField(choices=SEVERITIES, required=False)
     include_ai = serializers.BooleanField(default=True)
+    refresh = serializers.BooleanField(default=False)
     limit = serializers.IntegerField(default=MAX_CARDS, min_value=1, max_value=100)
     offset = serializers.IntegerField(default=0, min_value=0)
 

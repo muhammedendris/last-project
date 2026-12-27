@@ -582,7 +582,8 @@ def quota_nudge(user):
 # --------------------------------------------------------------------------
 
 
-def recommendations_for(user, *, rec_type=None, project=None, include_ai=True, limit=MAX_CARDS):
+def recommendations_for(user, *, rec_type=None, project=None, include_ai=True, limit=MAX_CARDS,
+                        force_ai_refresh=False):
     """Aggregate recommendations for the user's tenant.
 
     ``rec_type`` narrows to a single card type; ``project`` scopes the
@@ -596,7 +597,7 @@ def recommendations_for(user, *, rec_type=None, project=None, include_ai=True, l
     cards = []
 
     if include_ai and rec_type in (None, RecommendationType.AI) and project is None:
-        cards.extend(ai.generate_ai_insights(user))
+        cards.extend(ai.generate_ai_insights(user, force_refresh=force_ai_refresh))
 
     if rec_type in (None, RecommendationType.BUDGET):
         reference = budget_reference(user, exclude_project=project, **({

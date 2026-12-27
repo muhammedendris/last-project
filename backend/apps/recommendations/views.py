@@ -1,5 +1,4 @@
 """Recommendation engine API (SRS §4.10 dashboard panel, line 1027 project form)."""
-from django.conf import settings
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -7,7 +6,7 @@ from rest_framework.views import APIView
 
 from apps.projects.services import get_visible_project_or_raise
 
-from . import services, similarity
+from . import ai, services, similarity
 from .constants import ALL_TYPES, PHASE2_MIN_COMPLETED_PROJECTS, SEVERITIES
 from .phase1 import RecommendationService
 from .serializers import BudgetReferenceQuerySerializer, RecommendationQuerySerializer
@@ -45,12 +44,14 @@ class RecommendationsView(APIView):
         results = services.recommendations_for(
             request.user, rec_type=params.get("type"), project=project_id,
             include_ai=params["include_ai"], limit=None,
+            force_ai_refresh=params.get("refresh", False),
         )
         if params.get("severity"):
             results = [card for card in results if card["severity"] == params["severity"]]
         count = len(results)
         offset, limit = params["offset"], params["limit"]
         completed = similarity.historical_projects(request.user).count()
+        ai_status = ai.last_ai_status(request.user) if params.get("type") == "ai" else None
         return Response({
             "results": results[offset:offset + limit],
             "count": count,
@@ -59,7 +60,8 @@ class RecommendationsView(APIView):
             "completed_projects": completed,
             "history_required": PHASE2_MIN_COMPLETED_PROJECTS,
             "generated_at": timezone.now().isoformat(),
-            "ai_available": bool(getattr(settings, "GEMINI_API_KEY", "") or getattr(settings, "OPENAI_API_KEY", "")),
+            "ai_available": ai._active_provider() is not None,
+            "ai_status": ai_status,
             "summary": {
                 "by_type": {kind: sum(card["type"] == kind for card in results) for kind in ALL_TYPES},
                 "by_severity": {level: sum(card["severity"] == level for card in results) for level in SEVERITIES},

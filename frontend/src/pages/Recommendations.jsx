@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router-dom";
+import { useState } from "react";
 import { useRecommendations, useRecommendationProjects } from "../api/insights.js";
 import RecommendationCard from "../components/ui/RecommendationCard.jsx";
 import EmptyState from "../components/ui/EmptyState.jsx";
@@ -16,7 +17,8 @@ export default function Recommendations() {
   const severity = params.get("severity") || "";
   const rawPage = Number(params.get("page") || 1);
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
-  const { data, isLoading, isFetching, error, refetch } = useRecommendations({ type, project, severity, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+  const [refresh, setRefresh] = useState(0);
+  const { data, isLoading, isFetching, error, refetch } = useRecommendations({ type, project, severity, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, refresh });
   const { data: projects = [], error: projectError, refetch: reloadProjects } = useRecommendationProjects();
 
   function filter(key, value) {
@@ -41,7 +43,10 @@ export default function Recommendations() {
           <h1>Recommendations</h1>
           <p className="mt-1 text-sm text-slate-500">Budget, stock and workforce insights from your organisation’s recorded data.</p>
         </div>
-        <button className="btn-ghost" disabled={isFetching} onClick={() => refetch()}>
+        <button className="btn-ghost" disabled={isFetching} onClick={() => {
+          if (type === "ai") setRefresh((value) => value + 1);
+          else refetch();
+        }}>
           {isFetching ? <Spinner className="h-4 w-4" /> : <Icon name="sparkles" className="h-4 w-4" />}
           {isFetching ? "Refreshing…" : "Refresh insights"}
         </button>
@@ -94,9 +99,22 @@ export default function Recommendations() {
           </div>
           {cards.length ? <div className="grid gap-4 lg:grid-cols-2">{cards.map((rec) => <RecommendationCard key={rec.id} rec={rec} />)}</div> : (
             <EmptyState
-              title={type === "ai" ? (data?.ai_available ? "No AI insights available" : "AI insights are not enabled") : "No recommendations to review"}
-              message={type === "ai" ? "Operational insights remain available. AI commentary is optional and appears when a configured provider returns insights." : "No alerts match the current data and filters. Recommendations update as budgets, purchases and attendance are recorded."}
-              action={filtered ? <button className="btn-ghost mt-3" onClick={() => setParams({})}>View all operational insights</button> : undefined}
+              title={type === "ai"
+                ? (data?.ai_status?.available ?? data?.ai_available ? "No AI insights available" : "AI insights are not enabled")
+                : "No recommendations to review"}
+              message={type === "ai"
+                ? (data?.ai_status?.message || "Operational insights remain available. AI commentary is optional and appears when a configured provider returns insights.")
+                : "No alerts match the current data and filters. Recommendations update as budgets, purchases and attendance are recorded."}
+              action={type === "ai" ? (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  {(data?.ai_status?.available ?? data?.ai_available) && (
+                    <button className="btn-primary" disabled={isFetching} onClick={() => setRefresh((value) => value + 1)}>
+                      {isFetching ? <Spinner className="h-4 w-4" /> : "Generate AI insights"}
+                    </button>
+                  )}
+                  {filtered && <button className="btn-ghost" onClick={() => setParams({})}>View all operational insights</button>}
+                </div>
+              ) : (filtered ? <button className="btn-ghost mt-3" onClick={() => setParams({})}>View all operational insights</button> : undefined)}
             />
           )}
           {(page > 1 || data?.has_more) && <nav aria-label="Recommendation pages" className="flex items-center justify-between gap-3">

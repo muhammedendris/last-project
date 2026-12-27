@@ -206,6 +206,35 @@ class RecommendationEngineTests(TestCase):
             self.feed()
             provider.assert_not_called()
 
+    @override_settings(GEMINI_API_KEY="test-key")
+    def test_ai_feed_reports_status_when_provider_fails(self):
+        from apps.recommendations.ai import _ProviderError
+        with patch("apps.recommendations.ai._call_gemini", side_effect=_ProviderError(404, "model gone", reason="model_not_found")):
+            response = self.feed(type="ai")
+        self.assertEqual(response["count"], 0)
+        status = response["ai_status"]
+        self.assertTrue(status["available"])
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["reason"], "model_not_found")
+        self.assertIn("GEMINI_MODEL", status["message"])
+
+    @override_settings(GEMINI_API_KEY="test-key")
+    def test_ai_feed_returns_insights_and_ok_status(self):
+        payload = '{"insights": [{"title": "Watch cement spend", "message": "Cement is 20% over plan.", "severity": "warning"}]}'
+        with patch("apps.recommendations.ai._call_gemini", return_value=(payload, "STOP")):
+            response = self.feed(type="ai")
+        self.assertEqual(response["count"], 1)
+        self.assertEqual(response["results"][0]["type"], "ai")
+        self.assertTrue(response["ai_status"]["ok"])
+        self.assertEqual(response["ai_status"]["reason"], "ok")
+
+    def test_ai_status_reports_no_provider_when_key_missing(self):
+        from apps.recommendations import ai
+        with override_settings(GEMINI_API_KEY="", OPENAI_API_KEY=""):
+            status = ai.last_ai_status(self.user)
+        self.assertFalse(status["available"])
+        self.assertEqual(status["reason"], "no_provider")
+
     def test_filters_validation_and_authentication(self):
         for params in ({"type": "unknown"}, {"severity": "bad"}, {"limit": 0}, {"limit": 101}, {"offset": -1}, {"project": 1, "project_id": 2}):
             response = self.api.get("/api/v1/recommendations/", params)
