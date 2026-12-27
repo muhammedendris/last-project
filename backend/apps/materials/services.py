@@ -56,7 +56,7 @@ def record_movement(*, material, movement_type, quantity, user, project=None, no
         quantity=quantity,
         project=project,
         note=note,
-        supplier=supplier,
+        supplier=(supplier or "").strip(),
         unit_cost=unit_cost,
         recorded_by=user,
     )

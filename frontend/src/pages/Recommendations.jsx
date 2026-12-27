@@ -108,7 +108,7 @@ export default function Recommendations() {
             <summary className="cursor-pointer font-medium text-slate-700 dark:text-slate-200">How these recommendations are generated</summary>
             <p className="mt-3">Rules check low stock, budget consumption, supplier purchase prices, recorded attendance and plan usage. Suggestions support your decisions; they do not place orders or change assignments.</p>
             <p className="mt-2">{data?.completed_projects || 0} completed projects are available in your history. {data?.phase === 2 ? "Similar project estimates are available, with historical averages used when there is no suitable match." : `Similar project estimates become available after ${data?.history_required || 50} completed projects. Until then, reference budgets use the average of recorded positive budgets.`}</p>
-            <p className="mt-2">Attendance insights use a seven-day window. Missing attendance records are not treated as absences. Supplier comparisons require at least two purchases from the recommended supplier.</p>
+            <p className="mt-2">Attendance insights use a seven-day window. Missing attendance records are not treated as absences. Supplier comparisons need at least two suppliers with recorded stock-in unit costs; a supplier with two or more purchases is marked as proven.</p>
           </details>
         </>
       )}

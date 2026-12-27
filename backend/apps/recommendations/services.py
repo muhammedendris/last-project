@@ -20,6 +20,7 @@ Every rule returns a card via ``_rec()``; the SPA renders them generically.
 from datetime import timedelta
 
 from django.db.models import Avg, Count, F, Q, Sum
+from django.db.models.functions import Trim
 from django.utils import timezone
 
 from apps.materials.models import Material, MaterialMovement, MovementType
@@ -272,16 +273,16 @@ def material_reorder(user, project=None):
 
 
 def supplier_preference(user, project=None):
-    """Recommend the cheapest proven supplier per material.
+    """Recommend the cheapest supplier per material from purchase history.
 
     Averages ``unit_cost`` across recorded stock-in purchases grouped by
     (material, supplier), then compares the best supplier against what the
-    tenant has paid on average for that material. A supplier must clear
-    ``SUPPLIER_MIN_PURCHASES`` to count as a trend rather than a one-off, and
-    must beat the average by ``SUPPLIER_MIN_SAVING`` before it is worth a card.
-
-    Emits nothing until real purchase history exists — silence is preferable to
-    a procurement recommendation drawn from one data point.
+    tenant has paid on average for that material. A supplier with
+    ``SUPPLIER_MIN_PURCHASES`` or more purchases is treated as proven; when no
+    supplier has repeat history yet, the cheapest recorded supplier is still
+    suggested so a small purchase log yields guidance instead of silence. The
+    best supplier must beat the average by ``SUPPLIER_MIN_SAVING`` before it is
+    worth a card.
     """
     purchases = _owned(MaterialMovement, user).filter(
         movement_type=MovementType.STOCK_IN,
@@ -289,6 +290,8 @@ def supplier_preference(user, project=None):
         quantity__gt=0,
         material__tenant_id=user.tenant_id,
     ).exclude(supplier="")
+    # Ignore whitespace-only names and normalise surrounding spaces.
+    purchases = purchases.annotate(supplier_name=Trim("supplier")).exclude(supplier_name="")
     if project is not None:
         # Stock-in normally has no project; use purchase history for materials
         # issued to this project, including purchases into the central store.
@@ -296,41 +299,69 @@ def supplier_preference(user, project=None):
         purchases = purchases.filter(material_id__in=material_ids)
 
     grouped = (
-        purchases.values("material_id", "material__name", "material__unit", "supplier")
+        purchases.values("material_id", "material__name", "material__unit", "supplier_name")
         .annotate(avg_cost=Avg("unit_cost"), purchases=Count("id"))
         .order_by("material_id", "avg_cost")
     )
 
     by_material = {}
     for row in grouped:
-        by_material.setdefault(row["material_id"], []).append(row)
+        bucket = by_material.setdefault(row["material_id"], {})
+        # Merge the same supplier typed with different casing/spacing.
+        key = row["supplier_name"].strip().lower()
+        count = row["purchases"]
+        total = float(row["avg_cost"]) * count
+        entry = bucket.get(key)
+        if entry is None:
+            bucket[key] = {
+                "material_id": row["material_id"],
+                "material__name": row["material__name"],
+                "material__unit": row["material__unit"],
+                "supplier": row["supplier_name"],
+                "avg_cost": total / count,
+                "purchases": count,
+            }
+        else:
+            merged = entry["purchases"] + count
+            entry["avg_cost"] = (entry["avg_cost"] * entry["purchases"] + total) / merged
+            entry["purchases"] = merged
 
     cards = []
-    for rows in by_material.values():
+    carded_materials = set()
+    for bucket in by_material.values():
+        rows = sorted(bucket.values(), key=lambda r: r["avg_cost"])
         # Need at least two suppliers to have a preference between them.
         if len(rows) < 2:
             continue
         credible = [r for r in rows if r["purchases"] >= SUPPLIER_MIN_PURCHASES]
         if not credible:
-            continue
+            # No repeat-purchase supplier yet: still compare the recorded
+            # suppliers so the cheapest one is surfaced.
+            credible = rows
 
         best = credible[0]
-        overall_avg = sum(float(r["avg_cost"]) * r["purchases"] for r in rows) / sum(
+        overall_avg = sum(r["avg_cost"] * r["purchases"] for r in rows) / sum(
             r["purchases"] for r in rows
         )
-        best_avg = float(best["avg_cost"])
+        best_avg = best["avg_cost"]
         if overall_avg <= 0:
             continue
         saving = (overall_avg - best_avg) / overall_avg
         if saving < SUPPLIER_MIN_SAVING:
             continue
 
+        proven = best["purchases"] >= SUPPLIER_MIN_PURCHASES
+        history = (
+            f"across {best['purchases']} purchase(s)"
+            if proven
+            else f"on {best['purchases']} recorded purchase (repeat purchases sharpen this)"
+        )
         cards.append(
             _rec(
                 RecommendationType.SUPPLIER,
                 f"Preferred supplier for {best['material__name']}",
                 f"{best['supplier']} averaged {best_avg:,.2f} ETB/"
-                f"{best['material__unit']} across {best['purchases']} purchase(s) — "
+                f"{best['material__unit']} {history} — "
                 f"{saving:.0%} below your average of {overall_avg:,.2f}. "
                 f"Prefer them on the next order.",
                 link="/materials",
@@ -342,10 +373,11 @@ def supplier_preference(user, project=None):
                     "overall_avg_cost": round(overall_avg, 2),
                     "saving_percent": round(saving * 100, 2),
                     "purchases": best["purchases"],
+                    "proven": proven,
                     "alternatives": [
                         {
                             "supplier": r["supplier"],
-                            "avg_cost": round(float(r["avg_cost"]), 2),
+                            "avg_cost": round(r["avg_cost"], 2),
                             "purchases": r["purchases"],
                         }
                         for r in rows
@@ -353,8 +385,56 @@ def supplier_preference(user, project=None):
                 },
             )
         )
+        carded_materials.add(best["material_id"])
 
     cards.sort(key=lambda c: c["data"]["saving_percent"], reverse=True)
+
+    # Suppliers recorded without a price cannot be compared. Say so instead of
+    # staying silent when a material already has several suppliers on file.
+    all_purchases = _owned(MaterialMovement, user).filter(
+        movement_type=MovementType.STOCK_IN,
+        material__tenant_id=user.tenant_id,
+    )
+    if project is not None:
+        material_ids = _owned(MaterialMovement, user).filter(project_id=project).values("material_id")
+        all_purchases = all_purchases.filter(material_id__in=material_ids)
+
+    supplier_sets = {}
+    for row in all_purchases.values(
+        "material_id", "material__name", "material__unit", "supplier", "unit_cost", "quantity"
+    ):
+        name = (row["supplier"] or "").strip()
+        if not name:
+            continue
+        info = supplier_sets.setdefault(
+            row["material_id"],
+            {"name": row["material__name"], "unit": row["material__unit"], "all": set(), "priced": set()},
+        )
+        key = name.lower()
+        info["all"].add(key)
+        if row["unit_cost"] is not None and row["unit_cost"] > 0 and row["quantity"] > 0:
+            info["priced"].add(key)
+
+    for material_id, info in supplier_sets.items():
+        if material_id in carded_materials or len(info["all"]) < 2 or len(info["priced"]) >= 2:
+            continue
+        cards.append(
+            _rec(
+                RecommendationType.SUPPLIER,
+                f"Supplier prices needed for {info['name']}",
+                f"{len(info['all'])} suppliers are recorded for "
+                f"{info['name']}, but their stock-in movements have no "
+                "unit cost. Record the unit cost on each stock-in to compare "
+                "prices and get a preferred-supplier suggestion.",
+                link="/materials",
+                data={
+                    "material_id": material_id,
+                    "project_id": project,
+                    "supplier_count": len(info["all"]),
+                },
+            )
+        )
+
     return cards[:SUPPLIER_MAX_CARDS]
 
 

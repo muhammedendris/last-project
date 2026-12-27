@@ -59,6 +59,18 @@ export default function RecommendationCard({ rec, compact = false }) {
       {!compact && rec.data?.consecutive_present_days && (
         <p className="mt-2 text-xs text-slate-500">Present for {rec.data.consecutive_present_days} consecutive days, through {rec.data.streak_end}.</p>
       )}
+      {!compact && rec.data?.alternatives?.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t border-slate-200 pt-2 dark:border-slate-600">
+          {rec.data.alternatives.slice(0, 4).map((alt, index) => (
+            <li key={`${alt.supplier}-${index}`} className={`flex justify-between gap-2 text-[11px] ${index === 0 ? "font-medium text-slate-700 dark:text-slate-200" : "text-slate-500"}`}>
+              <span className="truncate">{alt.supplier}</span>
+              <span className="shrink-0 tabular-nums">
+                {Number(alt.avg_cost).toLocaleString()} ETB · {alt.purchases} purchase{alt.purchases === 1 ? "" : "s"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* Comparables behind a Phase 2 budget estimate — shows the user which
           past projects the figure was derived from, rather than asking them to

@@ -117,6 +117,39 @@ class RecommendationEngineTests(TestCase):
         self.assertEqual(len(cards), 1)
         self.assertEqual(cards[0]["data"]["supplier"], "Affordable")
         self.assertEqual(cards[0]["data"]["saving_percent"], 20)
+        self.assertTrue(cards[0]["data"]["proven"])
+
+    def test_suppliers_with_single_purchase_are_still_compared(self):
+        material = self.material()
+        for supplier, cost in (("Alpha Supplies", 80), ("Beta Traders", 120)):
+            MaterialMovement.all_objects.create(tenant=self.tenant, material=material, movement_type=MovementType.STOCK_IN,
+                quantity=10, unit_cost=cost, supplier=supplier)
+        cards = self.feed(type="supplier")["results"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["data"]["supplier"], "Alpha Supplies")
+        self.assertFalse(cards[0]["data"]["proven"])
+        self.assertEqual(len(cards[0]["data"]["alternatives"]), 2)
+        self.assertIn("1 recorded purchase", cards[0]["message"])
+
+    def test_supplier_names_merge_case_and_whitespace_variants(self):
+        material = self.material()
+        for supplier, cost in (("Abay Trading", 80), (" abay trading ", 82), ("Other Supplier", 120), ("Other Supplier", 125)):
+            MaterialMovement.all_objects.create(tenant=self.tenant, material=material, movement_type=MovementType.STOCK_IN,
+                quantity=10, unit_cost=cost, supplier=supplier)
+        cards = self.feed(type="supplier")["results"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["data"]["purchases"], 2)
+        self.assertEqual(cards[0]["data"]["alternatives"][0]["supplier"].strip().lower(), "abay trading")
+
+    def test_suppliers_without_unit_cost_get_a_data_needed_card(self):
+        material = self.material()
+        for supplier in ("Alpha Supplies", "Beta Traders"):
+            MaterialMovement.all_objects.create(tenant=self.tenant, material=material, movement_type=MovementType.STOCK_IN,
+                quantity=10, supplier=supplier)
+        cards = self.feed(type="supplier")["results"]
+        self.assertEqual(len(cards), 1)
+        self.assertIn("Supplier prices needed", cards[0]["title"])
+        self.assertEqual(cards[0]["data"]["supplier_count"], 2)
 
     def test_zero_cost_and_unproven_suppliers_are_not_recommended(self):
         material = self.material()
