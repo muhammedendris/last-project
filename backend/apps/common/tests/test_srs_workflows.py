@@ -398,6 +398,20 @@ class SRSWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual([item["id"] for item in response.data["results"]], [own["id"]])
         self.assertEqual(self.api.get("/api/v1/bidding/proposals/" + str(competitor.pk) + "/").status_code, 404)
+
+        # The bid owner's list shows the true proposal count across contractors,
+        # while a contractor's own view never leaks the competing count.
+        self.as_user(self.procurement)
+        listed = self.api.get("/api/v1/bidding/")
+        self.assertEqual(listed.status_code, 200, listed.data)
+        row = next(item for item in listed.data["results"] if item["id"] == bid.pk)
+        self.assertEqual(row["proposal_count"], 2)
+        self.as_user(self.contractor)
+        mine = self.api.get("/api/v1/bidding/")
+        row = next(item for item in mine.data["results"] if item["id"] == bid.pk)
+        self.assertIsNone(row["proposal_count"])
+
+        self.as_user(self.contractor)
         bid.submission_deadline = timezone.now() - timedelta(seconds=1)
         bid.save()
         response = self.api.patch("/api/v1/bidding/proposals/" + str(own["id"]) + "/", {"proposed_price": "90"}, format="json")

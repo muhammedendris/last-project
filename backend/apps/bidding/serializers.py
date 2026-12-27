@@ -28,7 +28,12 @@ class BidSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if user and (getattr(user, "is_super_admin", False) or obj.tenant_id == user.tenant_id):
-            return obj.proposals.count()
+            # ``obj.proposals`` is the reverse manager of BidProposal, which
+            # carries the tenant-scoped TenantManager. Under the client's
+            # request context it would only count proposals owned by the client
+            # tenant — contractor proposals are invisible, so the count always
+            # read 0. Count through the unscoped manager instead.
+            return BidProposal.all_objects.filter(bid_id=obj.pk).count()
         return None
 
     def validate_estimated_budget(self, value):
