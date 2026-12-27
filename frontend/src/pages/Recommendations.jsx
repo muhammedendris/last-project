@@ -97,6 +97,11 @@ export default function Recommendations() {
             <span>{data?.count || 0} insight{data?.count === 1 ? "" : "s"}{filtered ? " matching your filters" : ""} · Highest priority first</span>
             {data?.generated_at && <span>Updated {new Date(data.generated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
           </div>
+          {type === "ai" && data?.ai_status?.reason === "fallback" && (
+            <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              {data.ai_status.message}
+            </div>
+          )}
           {cards.length ? <div className="grid gap-4 lg:grid-cols-2">{cards.map((rec) => <RecommendationCard key={rec.id} rec={rec} />)}</div> : (
             <EmptyState
               title={type === "ai"

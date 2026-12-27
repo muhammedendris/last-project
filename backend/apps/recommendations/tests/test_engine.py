@@ -209,14 +209,23 @@ class RecommendationEngineTests(TestCase):
     @override_settings(GEMINI_API_KEY="test-key")
     def test_ai_feed_reports_status_when_provider_fails(self):
         from apps.recommendations.ai import _ProviderError
-        with patch("apps.recommendations.ai._call_gemini", side_effect=_ProviderError(404, "model gone", reason="model_not_found")):
+        self.material(balance=0)
+        with patch("apps.recommendations.ai._call_gemini", side_effect=_ProviderError(503, "overloaded", reason="provider_error")):
             response = self.feed(type="ai")
-        self.assertEqual(response["count"], 0)
+        self.assertGreaterEqual(response["count"], 1)
+        self.assertTrue(all(card["type"] == "ai" for card in response["results"]))
         status = response["ai_status"]
         self.assertTrue(status["available"])
-        self.assertFalse(status["ok"])
-        self.assertEqual(status["reason"], "model_not_found")
-        self.assertIn("GEMINI_MODEL", status["message"])
+        self.assertEqual(status["reason"], "fallback")
+        self.assertIn("locally generated", status["message"])
+
+    @override_settings(GEMINI_API_KEY="test-key")
+    def test_ai_feed_status_for_model_not_found_uses_fallback(self):
+        from apps.recommendations.ai import _ProviderError
+        with patch("apps.recommendations.ai._call_gemini", side_effect=_ProviderError(404, "model gone", reason="model_not_found")):
+            response = self.feed(type="ai")
+        self.assertGreaterEqual(response["count"], 1)
+        self.assertEqual(response["ai_status"]["reason"], "fallback")
 
     @override_settings(GEMINI_API_KEY="test-key")
     def test_ai_feed_returns_insights_and_ok_status(self):
@@ -227,6 +236,19 @@ class RecommendationEngineTests(TestCase):
         self.assertEqual(response["results"][0]["type"], "ai")
         self.assertTrue(response["ai_status"]["ok"])
         self.assertEqual(response["ai_status"]["reason"], "ok")
+
+    @override_settings(GEMINI_API_KEY="test-key")
+    def test_gemini_tries_next_model_candidate_after_503(self):
+        from apps.recommendations.ai import _ProviderError, _call_gemini
+        payload = {"candidates": [{"content": {"parts": [{"text": '{"insights": [{"title": "T", "message": "M"}]}'}]}, "finishReason": "STOP"}]}
+        with patch("apps.recommendations.ai._gemini_model_candidates",
+                   return_value=["gemini-flash-latest", "gemini-2.5-flash"]), \
+             patch("apps.recommendations.ai._gemini_post",
+                   side_effect=[_ProviderError(503, "busy", reason="provider_error"), payload]) as post:
+            text, finish = _call_gemini({"projects_total": 1}, "test-key", "gemini-flash-latest")
+        self.assertEqual(post.call_count, 2)
+        self.assertIn("insights", text)
+        self.assertEqual(finish, "STOP")
 
     def test_ai_status_reports_no_provider_when_key_missing(self):
         from apps.recommendations import ai

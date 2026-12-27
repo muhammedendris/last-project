@@ -72,10 +72,23 @@ _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 # in and out between requests. Deliberately *not* retried on timeout: that would
 # multiply an already-slow request, and this layer is never on the critical path.
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
-_GEMINI_ATTEMPTS = 3
+_GEMINI_ATTEMPTS = 2
 _RETRY_BACKOFF_SECONDS = 0.8
 # Models that are not chat models / cannot generate JSON insights.
 _GEMINI_SKIP_TOKENS = ("embedding", "aqa", "imagen", "image", "tts", "audio", "live", "veo", "robotics")
+# Preferred Gemini chat models, best first. The configured GEMINI_MODEL is
+# tried first; on 404/503/429 the next candidate is tried so one crowded or
+# retired model does not leave the AI insights panel empty.
+_GEMINI_PREFERRED_MODELS = (
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash-lite",
+)
+_GEMINI_MAX_CANDIDATES = 3
+# Local rule-based insights are cached briefly so a provider outage does not
+# hammer Gemini on every page load.
+_FALLBACK_TTL_SECONDS = 5 * 60
 
 _SYSTEM_PROMPT = (
     "You are a portfolio advisor for a construction project management system. "
@@ -212,38 +225,130 @@ def generate_ai_insights(user, *, force_refresh=False):
     except _ProviderError as exc:
         message = _provider_error_message(exc, name, model)
         logger.warning("AI insight generation failed (%s/%s): %s %s", name, model, exc.reason, exc.detail[:200])
-        _record_status(tenant_id, name, model, ok=False, reason=exc.reason, message=message)
-        return []
+        return _fallback_or_empty(tenant_id, name, model, context, message, reason=exc.reason)
     except Exception:  # noqa: BLE001 — the LLM must never break the endpoint.
         logger.warning(
             "AI insight generation failed (%s); using rule-based only.",
             name,
             exc_info=True,
         )
-        _record_status(tenant_id, name, model, ok=False, reason="provider_error",
-                       message="The AI provider could not be reached. Please try again.")
-        return []
+        return _fallback_or_empty(
+            tenant_id, name, model, context,
+            "The AI provider could not be reached. Please try again.",
+        )
 
     insights = _parse_insights(payload)
     if insights:
         _record_status(tenant_id, name, model, ok=True, reason="ok",
                        message=f"{len(insights)} AI insight(s) generated.")
-    elif not payload:
-        _record_status(tenant_id, name, model, ok=False, reason="empty_response",
-                       message="The AI provider returned an empty response. Please try again.")
-    elif finish and finish not in {"STOP", "FINISH_REASON_STOP"}:
-        _record_status(tenant_id, name, model, ok=False, reason="truncated",
-                       message="The AI provider stopped before returning complete insights. Please try again.")
-    else:
-        _record_status(tenant_id, name, model, ok=False, reason="parse_error",
-                       message="The AI provider's response could not be read. Please try again.")
+        cache.set(cache_key, insights, timeout=_CACHE_TTL_SECONDS)
+        return insights
 
-    cache.set(
-        cache_key,
-        insights,
-        timeout=_CACHE_TTL_SECONDS if insights else _EMPTY_TTL_SECONDS,
+    if not payload:
+        reason, message = "empty_response", "The AI provider returned an empty response."
+    elif finish and finish not in {"STOP", "FINISH_REASON_STOP"}:
+        reason, message = "truncated", "The AI provider stopped before returning complete insights."
+    else:
+        reason, message = "parse_error", "The AI provider's response could not be read."
+    return _fallback_or_empty(tenant_id, name, model, context, message, reason=reason)
+
+
+def _fallback_or_empty(tenant_id, name, model, context, message, reason="provider_error"):
+    """Use locally-derived insights when the LLM provider is unavailable.
+
+    Gemini's free tier returns 503 under load often enough that an empty panel
+    reads as "broken". The engine's own aggregates are already in ``context``,
+    so a small deterministic set of ``type='ai'`` cards is produced locally
+    and the status records that the provider was unavailable. The fallback is
+    cached briefly and the next explicit refresh retries the provider.
+    """
+    cards = _local_insights(context)
+    _record_status(
+        tenant_id, name, model, ok=not cards, reason=reason if not cards else "fallback",
+        message=(
+            message if not cards
+            else "The AI provider was temporarily unavailable; showing locally generated insights. Refresh to retry."
+        ),
     )
-    return insights
+    if cards:
+        try:
+            cache.set(
+                f"ai_insight:{tenant_id}:{name}:{model}",
+                cards,
+                timeout=_FALLBACK_TTL_SECONDS,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return cards
+
+
+def _local_insights(context):
+    """Deterministic insights from the aggregate snapshot (no LLM needed)."""
+    from .constants import RecommendationType
+    from .services import _rec
+
+    cards = []
+    overrun = context.get("budget_plans_overrun") or 0
+    at_risk = context.get("budget_plans_at_risk") or 0
+    if overrun:
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Budget overrun detected",
+            f"{overrun} project budget plan(s) are over their planned amount. "
+            "Freeze discretionary spending and re-forecast the remaining work.",
+            severity="critical", link="/recommendations?type=budget",
+        ))
+    elif at_risk:
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Budget threshold approaching",
+            f"{at_risk} project budget plan(s) are close to their alert threshold. "
+            "Review upcoming commitments before they exceed the budget.",
+            severity="warning", link="/recommendations?type=budget",
+        ))
+
+    low_stock = context.get("materials_below_threshold") or 0
+    if low_stock:
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Restock low materials",
+            f"{low_stock} material(s) are below their reorder threshold. "
+            "Place a purchase order before site work is delayed.",
+            severity="warning", link="/recommendations?type=material",
+        ))
+
+    idle = context.get("idle_workers") or 0
+    under = context.get("underutilized_workers") or 0
+    if idle or under:
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Workforce allocation gap",
+            f"{idle} worker(s) have no active assignment and {under} are "
+            "underutilized this week. Reassign them to the busiest active site.",
+            severity="warning" if idle or under > 1 else "info",
+            link="/recommendations?type=workforce",
+        ))
+
+    spread = context.get("max_supplier_price_spread_percent") or 0
+    if spread >= 10:
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Supplier price spread",
+            f"Supplier prices for a material vary by up to {spread:.0f}%. "
+            "Compare suppliers and prefer the cheapest proven option.",
+            severity="info", link="/recommendations?type=supplier",
+        ))
+
+    if not cards:
+        total = context.get("projects_total") or 0
+        cards.append(_rec(
+            RecommendationType.AI,
+            "Portfolio looks stable",
+            f"No budget, stock or workforce pressure detected across {total} "
+            "project(s). Keep recording data for sharper insights.",
+            severity="info", link="/dashboard",
+        ))
+    return cards[:_MAX_INSIGHTS]
 
 
 def _provider_error_message(exc, name, model):
@@ -260,47 +365,53 @@ def _provider_error_message(exc, name, model):
 
 
 def _gemini_model_candidates(api_key, primary):
-    """Return the primary model plus an available flash fallback, if any."""
+    """Return candidate Gemini models: configured first, then available flash models.
+
+    The configured model is always tried first. When it is unavailable
+    (retired alias, not enabled for this key, or overloaded), the next
+    available ``generateContent`` model is tried so the AI insights panel does
+    not go empty because of one model's outage.
+    """
     candidates = [primary]
-    cache_key = "ai_gemini_fallback:" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    for model in _GEMINI_PREFERRED_MODELS:
+        if model not in candidates:
+            candidates.append(model)
+    cache_key = "ai_gemini_available:" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    available = None
     try:
-        cached = cache.get(cache_key)
+        available = cache.get(cache_key)
     except Exception:  # noqa: BLE001
-        cached = None
-    if cached is not None:
-        if cached and cached not in candidates:
-            candidates.append(cached)
-        return candidates
-    fallback = ""
-    try:
-        request = urllib.request.Request(
-            _GEMINI_ENDPOINT,
-            headers={"x-goog-api-key": api_key},
-            method="GET",
-        )
-        with urllib.request.urlopen(request, timeout=getattr(settings, "GEMINI_TIMEOUT_SECONDS", 20)) as response:
-            listing = json.load(response)
-        for item in listing.get("models") or []:
-            name = str(item.get("name", ""))
-            short = name.split("/", 1)[-1]
-            methods = item.get("supportedGenerationMethods") or []
-            lowered = short.lower()
-            if "generateContent" not in methods:
-                continue
-            if any(token in lowered for token in _GEMINI_SKIP_TOKENS):
-                continue
-            if short == primary:
-                continue
-            fallback = short
-            break
-    except Exception:  # noqa: BLE001 — fallback lookup is best-effort
-        fallback = ""
-    try:
-        cache.set(cache_key, fallback, timeout=60 * 60)
-    except Exception:  # noqa: BLE001
-        pass
-    if fallback:
-        candidates.append(fallback)
+        available = None
+    if available is None:
+        available = []
+        try:
+            request = urllib.request.Request(
+                _GEMINI_ENDPOINT,
+                headers={"x-goog-api-key": api_key},
+                method="GET",
+            )
+            with urllib.request.urlopen(request, timeout=getattr(settings, "GEMINI_TIMEOUT_SECONDS", 20)) as response:
+                listing = json.load(response)
+            for item in listing.get("models") or []:
+                name = str(item.get("name", ""))
+                short = name.split("/", 1)[-1]
+                methods = item.get("supportedGenerationMethods") or []
+                lowered = short.lower()
+                if "generateContent" not in methods:
+                    continue
+                if any(token in lowered for token in _GEMINI_SKIP_TOKENS):
+                    continue
+                available.append(short)
+        except Exception:  # noqa: BLE001 — fallback lookup is best-effort
+            available = []
+        try:
+            cache.set(cache_key, available, timeout=60 * 30)
+        except Exception:  # noqa: BLE001
+            pass
+    # Prefer listed available models first, then the static preferred list.
+    for model in available:
+        if model not in candidates:
+            candidates.append(model)
     return candidates
 
 
@@ -324,11 +435,16 @@ def _gemini_post(body, api_key, model, max_tokens):
                 pass
             if exc.code in _RETRYABLE_STATUS and attempt < _GEMINI_ATTEMPTS:
                 logger.info(
-                    "Gemini returned %s; retrying once for AI insights.", exc.code
+                    "Gemini returned %s for %s; retrying (attempt %s/%s).",
+                    exc.code, model, attempt + 1, _GEMINI_ATTEMPTS,
                 )
                 time.sleep(_RETRY_BACKOFF_SECONDS * attempt)
                 continue
-            reason = "model_not_found" if exc.code == 404 or (exc.code == 400 and "model" in detail.lower()) else "provider_error"
+            reason = (
+                "model_not_found"
+                if exc.code == 404 or (exc.code == 400 and "model" in detail.lower())
+                else ("rate_limit" if exc.code == 429 else "provider_error")
+            )
             raise _ProviderError(exc.code, detail, reason=reason) from exc
         except TimeoutError as exc:
             raise _ProviderError(None, str(exc), reason="timeout") from exc
@@ -356,7 +472,8 @@ def _call_gemini(context, api_key, model):
     used_model = model
     data = None
     last_error = None
-    for candidate in _gemini_model_candidates(api_key, model):
+    candidates = _gemini_model_candidates(api_key, model)[:_GEMINI_MAX_CANDIDATES]
+    for candidate in candidates:
         try:
             data = _gemini_post(body, api_key, candidate, _GEMINI_MAX_OUTPUT_TOKENS)
             used_model = candidate
@@ -364,8 +481,11 @@ def _call_gemini(context, api_key, model):
             break
         except _ProviderError as exc:
             last_error = exc
-            if exc.reason == "model_not_found":
-                logger.warning("Gemini model '%s' unavailable for this key; trying fallback.", candidate)
+            if exc.reason in {"model_not_found", "provider_error", "rate_limit"} or exc.status in _RETRYABLE_STATUS:
+                logger.warning(
+                    "Gemini model '%s' failed (%s %s); trying next candidate.",
+                    candidate, exc.status, exc.reason,
+                )
                 continue
             raise
     if data is None:
