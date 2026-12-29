@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.enums import CLIENT_ROLES, TenantType
+from apps.common.enums import CLIENT_ROLES, Role, TenantType
 from apps.common.permissions import IsSuperAdmin, IsTenantAdmin, RoleBasedAccessPermission
 
 from . import billing, services
@@ -18,6 +18,7 @@ from .models import ConsultantProfile, SubscriptionPlan, Tenant
 from .serializers import (
     ChapaTransactionSerializer,
     ConsultantDirectorySerializer,
+    ConsultantProfileSelfSerializer,
     SubscriptionPlanSerializer,
     TenantSerializer,
     TenantSubscriptionSerializer,
@@ -170,13 +171,56 @@ class ConsultantDirectoryViewSet(viewsets.ReadOnlyModelViewSet):
         "tenant__name", "years_of_experience", "average_rating", "created_at",
     ]
     ordering = ["tenant__name"]
-    allowed_roles = CLIENT_ROLES
+    # Clients browse the directory; a Consultant manages only their own profile
+    # (and its CV / experience / license uploads) through ``me``.
+    role_permissions = {
+        "me": {Role.CONSULTANT},
+        "default": CLIENT_ROLES,
+    }
 
     def get_queryset(self):
         return ConsultantProfile.objects.select_related("tenant").filter(
             tenant__tenant_type=TenantType.CONSULTANT,
             tenant__is_active=True,
         )
+
+    def get_serializer_class(self):
+        if self.action == "me":
+            return ConsultantProfileSelfSerializer
+        return ConsultantDirectorySerializer
+
+    @action(detail=False, methods=["get", "patch"], url_path="me")
+    def me(self, request):
+        """The signed-in Consultant's own profile: read or update details and uploads."""
+        user = request.user
+        if getattr(user, "is_super_admin", False) or not user.tenant_id:
+            return Response(
+                {"detail": "No consultant profile is linked to this account."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        tenant = user.tenant
+        if tenant.tenant_type != TenantType.CONSULTANT:
+            return Response(
+                {"detail": "Only Consultant organisations have a consultant profile."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        profile, _ = ConsultantProfile.objects.get_or_create(tenant=tenant)
+        if request.method == "GET":
+            return Response(self.get_serializer(profile).data)
+
+        serializer = self.get_serializer(profile, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        from apps.audit.services import record_audit
+
+        record_audit(
+            request=request,
+            action="update",
+            entity="ConsultantProfile",
+            entity_id=profile.pk,
+            details={"fields": list(serializer.validated_data)},
+        )
+        return Response(self.get_serializer(profile).data)
 
 
 class ChapaCallbackView(APIView):

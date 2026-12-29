@@ -3,6 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 from apps.common.enums import TenantType
+from apps.common.validators import validate_upload_size
 
 from .constants import PlanCode, SubscriptionStatus
 from .models import (
@@ -40,6 +41,16 @@ class TenantSerializer(serializers.ModelSerializer):
         return subscription.plan.code if subscription else None
 
 
+def _uploaded_file_url(serializer, obj, field_name):
+    """Absolute URL for an uploaded file, or ``None`` when nothing is stored."""
+    upload = getattr(obj, field_name)
+    if not upload:
+        return None
+    request = serializer.context.get("request")
+    url = upload.url
+    return request.build_absolute_uri(url) if request is not None else url
+
+
 class ConsultantDirectorySerializer(serializers.ModelSerializer):
     """A public Consultant profile as a Client sees it in the directory."""
 
@@ -49,15 +60,68 @@ class ConsultantDirectorySerializer(serializers.ModelSerializer):
     contact_email = serializers.EmailField(source="tenant.contact_email", read_only=True)
     phone = serializers.CharField(source="tenant.phone", read_only=True)
     address = serializers.CharField(source="tenant.address", read_only=True)
+    cv_url = serializers.SerializerMethodField()
+    experience_url = serializers.SerializerMethodField()
+    license_url = serializers.SerializerMethodField()
 
     class Meta:
         model = ConsultantProfile
         fields = [
             "id", "tenant_id", "name", "slug", "contact_email", "phone", "address",
             "specialization", "years_of_experience", "license_number", "bio",
+            "cv_url", "experience_url", "license_url",
             "average_rating", "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+    def get_cv_url(self, obj):
+        return _uploaded_file_url(self, obj, "cv_file")
+
+    def get_experience_url(self, obj):
+        return _uploaded_file_url(self, obj, "experience_file")
+
+    def get_license_url(self, obj):
+        return _uploaded_file_url(self, obj, "license_file")
+
+
+class ConsultantProfileSelfSerializer(serializers.ModelSerializer):
+    """A Consultant's own profile — editable details and credential uploads."""
+
+    cv_url = serializers.SerializerMethodField()
+    experience_url = serializers.SerializerMethodField()
+    license_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ConsultantProfile
+        fields = [
+            "id", "specialization", "years_of_experience", "license_number", "bio",
+            "average_rating",
+            "cv_file", "cv_url", "experience_file", "experience_url",
+            "license_file", "license_url",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = [
+            "id", "average_rating", "cv_url", "experience_url", "license_url",
+            "created_at", "updated_at",
+        ]
+
+    def get_cv_url(self, obj):
+        return _uploaded_file_url(self, obj, "cv_file")
+
+    def get_experience_url(self, obj):
+        return _uploaded_file_url(self, obj, "experience_file")
+
+    def get_license_url(self, obj):
+        return _uploaded_file_url(self, obj, "license_file")
+
+    def validate_cv_file(self, value):
+        return validate_upload_size(value) if value else value
+
+    def validate_experience_file(self, value):
+        return validate_upload_size(value) if value else value
+
+    def validate_license_file(self, value):
+        return validate_upload_size(value) if value else value
 
 
 class TenantSubscriptionSerializer(serializers.ModelSerializer):

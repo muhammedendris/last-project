@@ -1,7 +1,10 @@
 from datetime import date, timedelta
 from decimal import Decimal
+import tempfile
+from urllib.parse import urlparse
 
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
@@ -124,3 +127,114 @@ class ConsultantDiscoveryAndAssignmentTests(TestCase):
         self.assertEqual(response.status_code, 400)
         project.refresh_from_db()
         self.assertIsNone(project.consultant_tenant_id)
+
+
+class ConsultantProfileUploadTests(TestCase):
+    def setUp(self):
+        media_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(media_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=media_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        self.client_tenant = Tenant.objects.create(
+            name="Atlas Developments", tenant_type=TenantType.CLIENT
+        )
+        self.client_user = User.objects.create_user(
+            email="admin@atlas.test",
+            password="StrongPass123!",
+            full_name="Atlas Admin",
+            role=Role.CLIENT_ADMIN,
+            tenant=self.client_tenant,
+        )
+        self.consultant_tenant = Tenant.objects.create(
+            name="North Star Consulting", tenant_type=TenantType.CONSULTANT
+        )
+        self.consultant_user = User.objects.create_user(
+            email="consultant@northstar.test",
+            password="StrongPass123!",
+            full_name="North Star Consultant",
+            role=Role.CONSULTANT,
+            tenant=self.consultant_tenant,
+        )
+        self.api = APIClient()
+
+    def _pdf(self, name):
+        return SimpleUploadedFile(name, b"%PDF-1.4 test content", content_type="application/pdf")
+
+    def test_consultant_can_upload_documents_and_client_can_view_them(self):
+        self.api.force_authenticate(self.consultant_user)
+
+        response = self.api.get("/api/v1/consultants/me/")
+        self.assertEqual(response.status_code, 200)
+
+        response = self.api.patch(
+            "/api/v1/consultants/me/",
+            {
+                "specialization": "Structural Engineering",
+                "years_of_experience": 8,
+                "license_number": "CONS-1200",
+                "bio": "Bridges and high-rise supervision.",
+                "cv_file": self._pdf("cv.pdf"),
+                "experience_file": self._pdf("experience.pdf"),
+                "license_file": self._pdf("license.pdf"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIn("cv_url", response.data)
+        self.assertIn("experience_url", response.data)
+        self.assertIn("license_url", response.data)
+        self.assertIsNotNone(response.data["cv_url"])
+        self.assertIsNotNone(response.data["experience_url"])
+        self.assertIsNotNone(response.data["license_url"])
+
+        # A Client sees the uploaded documents in the directory.
+        self.api.force_authenticate(self.client_user)
+        listing = self.api.get("/api/v1/consultants/")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.data["count"], 1)
+        row = listing.data["results"][0]
+        self.assertEqual(row["cv_url"], response.data["cv_url"])
+        self.assertEqual(row["experience_url"], response.data["experience_url"])
+        self.assertEqual(row["license_url"], response.data["license_url"])
+
+        # The Client can download each file through the private media endpoint.
+        for key in ("cv_url", "experience_url", "license_url"):
+            path = urlparse(row[key]).path
+            download = self.api.get(path)
+            self.assertEqual(download.status_code, 200, key)
+
+        # A different organisation cannot download the consultant's documents.
+        contractor = Tenant.objects.create(
+            name="Builder Co", tenant_type=TenantType.CONTRACTOR
+        )
+        contractor_user = User.objects.create_user(
+            email="admin@builder.test",
+            password="StrongPass123!",
+            full_name="Builder Admin",
+            role=Role.CONTRACTOR_ADMIN,
+            tenant=contractor,
+        )
+        self.api.force_authenticate(contractor_user)
+        path = urlparse(row["cv_url"]).path
+        self.assertEqual(self.api.get(path).status_code, 404)
+
+    def test_non_consultant_cannot_use_profile_endpoint(self):
+        self.api.force_authenticate(self.client_user)
+
+        response = self.api.get("/api/v1/consultants/me/")
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_consultant_upload_rejects_oversized_file(self):
+        self.api.force_authenticate(self.consultant_user)
+        oversized = SimpleUploadedFile(
+            "big.pdf", b"x" * (11 * 1024 * 1024), content_type="application/pdf"
+        )
+
+        response = self.api.patch(
+            "/api/v1/consultants/me/", {"cv_file": oversized}, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 400)

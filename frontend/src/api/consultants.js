@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/apiClient.js";
 
 // Directory of registered Consultant organisations (GET /consultants/).
@@ -13,5 +13,27 @@ export function useConsultants(params = {}) {
     queryFn: async () => (await api.get("/consultants/", { params })).data,
     // The directory changes rarely; don't refetch it on every modal open.
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+// The signed-in Consultant's own profile (GET /consultants/me/), including the
+// CV / experience / license upload URLs.
+export function useMyConsultantProfile() {
+  return useQuery({
+    queryKey: ["consultant-profile", "me"],
+    queryFn: async () => (await api.get("/consultants/me/")).data,
+  });
+}
+
+// Update the Consultant's own profile. `payload` is a FormData so file fields
+// can be attached alongside the text fields.
+export function useUpdateConsultantProfile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => (await api.patch("/consultants/me/", payload)).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["consultant-profile", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["consultants"] });
+    },
   });
 }

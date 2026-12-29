@@ -22,6 +22,7 @@ import Users from "./pages/Users.jsx";
 import PlatformConsole from "./pages/PlatformConsole.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import Profile from "./pages/Profile.jsx";
+import ConsultantProfile from "./pages/ConsultantProfile.jsx";
 import { CLIENT_ROLES, ROLES } from "./utils/roles.js";
 
 export default function App() {
@@ -44,6 +45,9 @@ export default function App() {
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="recommendations" element={<Recommendations />} />
         <Route path="profile" element={<Profile />} />
+        <Route path="consultant-profile" element={
+          <ProtectedRoute roles={[ROLES.CONSULTANT]}><ConsultantProfile /></ProtectedRoute>
+        } />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:id" element={<ProjectDetail />} />
         <Route path="consultants" element={

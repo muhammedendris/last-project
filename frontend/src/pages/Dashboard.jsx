@@ -11,6 +11,7 @@ import EmptyState from "../components/ui/EmptyState.jsx";
 import Spinner from "../components/ui/Spinner.jsx";
 import Icon from "../components/ui/Icon.jsx";
 import { formatCurrency, formatNumber } from "../utils/format.js";
+import { ROLES } from "../utils/roles.js";
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -76,6 +77,18 @@ export default function Dashboard() {
           <Link to="/reports" className="btn-ghost"><Icon name="chart" className="h-4 w-4" /> View reports</Link>
         </div>
       </div>
+
+      {user?.role === ROLES.CONSULTANT && (
+        <div className="card flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Your consultant profile</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Upload your CV, work experience and professional license so clients can review them in the consultant directory.
+            </p>
+          </div>
+          <Link to="/consultant-profile" className="btn-primary">Manage profile</Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiTile label="Active projects" value={data.active_projects} icon="building" hint="Across your project portfolio" />

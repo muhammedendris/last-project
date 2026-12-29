@@ -18,6 +18,12 @@ function Rating({ value }) {
   );
 }
 
+const CONSULTANT_DOCUMENTS = [
+  { urlKey: "cv_url", label: "CV" },
+  { urlKey: "experience_url", label: "Experience" },
+  { urlKey: "license_url", label: "License" },
+];
+
 export default function ConsultantDirectory({
   onSelect,
   selectedTenantId,
@@ -140,6 +146,23 @@ export default function ConsultantDirectory({
                 <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
                   {consultant.bio || "This consultant has not added a public biography yet."}
                 </p>
+
+                {CONSULTANT_DOCUMENTS.some((doc) => consultant[doc.urlKey]) && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {CONSULTANT_DOCUMENTS.filter((doc) => consultant[doc.urlKey]).map((doc) => (
+                      <a
+                        key={doc.urlKey}
+                        href={consultant[doc.urlKey]}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-brand hover:border-brand/40 hover:underline dark:border-slate-600 dark:bg-slate-800 dark:text-gold"
+                      >
+                        <Icon name="document" className="h-3.5 w-3.5" />
+                        {doc.label}
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 <dl className="mt-4 space-y-1 text-xs text-slate-500 dark:text-slate-400">
                   {consultant.address && <div><dt className="sr-only">Location</dt><dd>{consultant.address}</dd></div>}

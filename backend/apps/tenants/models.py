@@ -65,6 +65,12 @@ class Tenant(TimeStampedModel):
         return self.tenant_type == TenantType.CONSULTANT
 
 
+def consultant_document_upload_path(instance, filename):
+    """Tenant-prefixed storage path for a consultant's credential uploads."""
+    tenant_segment = f"tenant_{instance.tenant_id}" if instance.tenant_id else "shared"
+    return f"{tenant_segment}/consultant/{filename}"
+
+
 class ConsultantProfile(TimeStampedModel):
     """Public marketplace details for a Consultant organisation."""
 
@@ -78,6 +84,15 @@ class ConsultantProfile(TimeStampedModel):
     years_of_experience = models.PositiveSmallIntegerField(default=0)
     license_number = models.CharField(max_length=100, blank=True, db_index=True)
     bio = models.TextField(blank=True)
+    cv_file = models.FileField(
+        upload_to=consultant_document_upload_path, max_length=255, blank=True
+    )
+    experience_file = models.FileField(
+        upload_to=consultant_document_upload_path, max_length=255, blank=True
+    )
+    license_file = models.FileField(
+        upload_to=consultant_document_upload_path, max_length=255, blank=True
+    )
     average_rating = models.DecimalField(
         max_digits=3,
         decimal_places=2,

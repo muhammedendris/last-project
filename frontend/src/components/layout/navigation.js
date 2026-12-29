@@ -6,6 +6,7 @@ const NAVIGATION = [
   { to: "/recommendations", label: "Recommendations", icon: "sparkles", group: "Workspace" },
   { to: "/reports", label: "Reports", icon: "chart", group: "Workspace" },
   { to: "/profile", label: "Profile", icon: "user", group: "Workspace" },
+  { to: "/consultant-profile", label: "Consultant profile", icon: "badgeCheck", group: "Workspace", roles: [ROLES.CONSULTANT] },
   { to: "/bidding", label: "Bidding", icon: "document", group: "Project delivery" },
   { to: "/consultants", label: "Consultants", icon: "search", group: "Project delivery", roles: CLIENT_ROLES },
   { to: "/workforce", label: "Workforce", icon: "users", group: "Project delivery" },
