@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { api, errorMessage } from "../lib/apiClient.js";
 import Spinner from "../components/ui/Spinner.jsx";
@@ -17,6 +17,8 @@ export default function ForgotPassword() {
   const [info, setInfo] = useState("");
   const [sendFailed, setSendFailed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const lastAttemptedCode = useRef("");
 
   // Mirrors Register.jsx: `delivered:false` means the mail never left the
   // server. The code itself only ever reaches the user by email.
@@ -40,10 +42,15 @@ export default function ForgotPassword() {
   }
 
   async function onSubmitReset(e) {
-    e.preventDefault();
+    if (e) e.preventDefault();
+    if (loading) return;
     setError("");
     if (password !== passwordConfirm) {
       setError("Passwords do not match.");
+      return;
+    }
+    if (password.length < 8) {
+      setError("New password must be at least 8 characters.");
       return;
     }
     setLoading(true);
@@ -63,17 +70,33 @@ export default function ForgotPassword() {
     }
   }
 
+  // Auto-submit once the 6-digit code is complete and the new password is valid
+  // (no Reset button to press).
+  useEffect(() => {
+    if (step !== "reset" || code.length < 6 || loading || resending) return;
+    if (password.length < 8 || password !== passwordConfirm) return;
+    if (lastAttemptedCode.current === code) return;
+    lastAttemptedCode.current = code;
+    onSubmitReset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, password, passwordConfirm, step, loading, resending]);
+
   async function onResend() {
+    if (resending) return;
     setError("");
     setInfo("");
+    setResending(true);
     try {
       const { data } = await api.post("/auth/password-reset/resend/", { email });
       setCode("");
+      lastAttemptedCode.current = "";
       const failed = deliveryFailed(data);
       setInfo(failed ? "" : "A fresh code is on its way. Check your inbox or spam folder.");
       setSendFailed(failed);
     } catch (err) {
       setError(errorMessage(err, "Couldn't resend the code."));
+    } finally {
+      setResending(false);
     }
   }
 
@@ -120,7 +143,7 @@ export default function ForgotPassword() {
         )}
 
         {step === "reset" && (
-          <form onSubmit={onSubmitReset} className="space-y-4">
+          <form onSubmit={onSubmitReset} className="space-y-4" noValidate>
             {info && <p className="text-sm text-slate-500 dark:text-slate-400">{info}</p>}
 
             {sendFailed && (
@@ -129,8 +152,6 @@ export default function ForgotPassword() {
                 continues, contact support so we can check the email service.
               </div>
             )}
-
-            <OtpInput value={code} onChange={setCode} />
 
             <div>
               <label className="label" htmlFor="new-password">New password</label>
@@ -143,17 +164,34 @@ export default function ForgotPassword() {
                 onChange={(e) => setPasswordConfirm(e.target.value)} placeholder="••••••••" autoComplete="new-password" />
             </div>
 
-            <button type="submit" className="btn-primary w-full" disabled={loading || code.length < 6}>
-              {loading ? <Spinner /> : "Reset password"}
-            </button>
+            <div>
+              <span className="label">Verification code</span>
+              <OtpInput value={code} onChange={setCode} disabled={loading} />
+            </div>
+
+            <div className="min-h-10 text-center text-sm" role="status" aria-live="polite">
+              {loading ? (
+                <span className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                  <Spinner /> Resetting your password...
+                </span>
+              ) : error ? null : code.length === 6 && (password.length < 8 || password !== passwordConfirm) ? (
+                <span className="text-amber-700 dark:text-amber-400">
+                  Make sure your new password is at least 8 characters and both fields match.
+                </span>
+              ) : (
+                <span className="text-slate-400">
+                  Set your new password, then enter the 6-digit code — it resets automatically.
+                </span>
+              )}
+            </div>
 
             <div className="flex items-center justify-between text-sm">
-              <button type="button" onClick={() => { setStep("email"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
+              <button type="button" disabled={loading || resending} onClick={() => { setStep("email"); setCode(""); lastAttemptedCode.current = ""; setError(""); setInfo(""); setSendFailed(false); }}
                 className="inline-flex items-center gap-1 text-slate-500 hover:text-brand dark:text-slate-400">
                 <Icon name="arrowLeft" className="h-4 w-4 shrink-0" /> Back
               </button>
-              <button type="button" onClick={onResend} className="font-medium text-brand hover:underline">
-                Resend code
+              <button type="button" onClick={onResend} disabled={loading || resending} className="font-medium text-brand hover:underline disabled:opacity-50">
+                {resending ? "Sending…" : "Resend code"}
               </button>
             </div>
           </form>

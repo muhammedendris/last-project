@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { api, errorMessage } from "../lib/apiClient.js";
 import Spinner from "../components/ui/Spinner.jsx";
@@ -29,6 +29,8 @@ export default function Register() {
   const [sendFailed, setSendFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
+  // Guard against re-submitting the same code (e.g. after a wrong-code error).
+  const lastAttemptedCode = useRef("");
 
   const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -36,6 +38,15 @@ export default function Register() {
   // which is the one case where "check your inbox" would be a lie. The code
   // itself only ever reaches the user by email.
   const deliveryFailed = (data) => data?.delivered === false;
+
+  // Auto-verify as soon as the 6th digit is entered (no Verify button).
+  useEffect(() => {
+    if (step !== "otp" || code.length < 6 || loading || resending) return;
+    if (lastAttemptedCode.current === code) return;
+    lastAttemptedCode.current = code;
+    onSubmitOtp();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, step, loading, resending]);
 
   async function onSubmitDetails(e) {
     e.preventDefault();
@@ -59,7 +70,8 @@ export default function Register() {
   }
 
   async function onSubmitOtp(e) {
-    e.preventDefault();
+    if (e) e.preventDefault();
+    if (loading) return;
     setError("");
     setLoading(true);
     try {
@@ -81,6 +93,7 @@ export default function Register() {
     try {
       const { data } = await api.post("/auth/register/resend/", { email: form.email });
       setCode("");
+      lastAttemptedCode.current = "";
       const failed = deliveryFailed(data);
       setInfo(failed ? "" : "A fresh code is on its way. Check your inbox or spam folder.");
       setSendFailed(failed);
@@ -160,7 +173,7 @@ export default function Register() {
         )}
 
         {step === "otp" && (
-          <form onSubmit={onSubmitOtp} className="space-y-4">
+          <form onSubmit={onSubmitOtp} className="space-y-4" noValidate>
             {info && <p className="text-sm text-slate-500 dark:text-slate-400">{info}</p>}
 
             {sendFailed && (
@@ -170,14 +183,20 @@ export default function Register() {
               </div>
             )}
 
-            <OtpInput value={code} onChange={setCode} />
+            <OtpInput value={code} onChange={setCode} disabled={loading} />
 
-            <button type="submit" className="btn-primary w-full" disabled={loading || resending || code.length < 6}>
-              {loading ? <Spinner /> : "Verify & create account"}
-            </button>
+            <div className="min-h-10 text-center text-sm" role="status" aria-live="polite">
+              {loading ? (
+                <span className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                  <Spinner /> Verifying your code...
+                </span>
+              ) : error ? null : (
+                <span className="text-slate-400">The code is verified automatically once all 6 digits are entered.</span>
+              )}
+            </div>
 
             <div className="flex items-center justify-between text-sm">
-              <button type="button" disabled={loading || resending} onClick={() => { setStep("details"); setCode(""); setError(""); setInfo(""); setSendFailed(false); }}
+              <button type="button" disabled={loading || resending} onClick={() => { setStep("details"); setCode(""); lastAttemptedCode.current = ""; setError(""); setInfo(""); setSendFailed(false); }}
                 className="inline-flex items-center gap-1 text-slate-500 hover:text-brand dark:text-slate-400">
                 <Icon name="arrowLeft" className="h-4 w-4 shrink-0" /> Back
               </button>
