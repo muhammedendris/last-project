@@ -23,6 +23,26 @@ export function useSubscription() {
   });
 }
 
+// The signed-in user's organisation (GET /tenants/me/).
+export function useMyTenant() {
+  return useQuery({
+    queryKey: ["tenant", "me"],
+    queryFn: async () => (await api.get("/tenants/me/")).data,
+  });
+}
+
+// Update the organisation's name / contact details (tenant admin only).
+export function useUpdateTenant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => (await api.patch("/tenants/me/", payload)).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tenant", "me"] });
+      qc.invalidateQueries({ queryKey: ["consultants"] });
+    },
+  });
+}
+
 export function useSubscribe() {
   const qc = useQueryClient();
   return useMutation({

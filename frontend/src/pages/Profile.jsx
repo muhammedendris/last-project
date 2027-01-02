@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
-import { useSubscription } from "../api/billing.js";
+import { useSubscription, useMyTenant, useUpdateTenant } from "../api/billing.js";
 import { useUpdateProfile, useChangePassword } from "../api/profile.js";
 import TenantStatusBadge from "../components/ui/TenantStatusBadge.jsx";
 import { errorMessage } from "../lib/apiClient.js";
 import { formatDate } from "../utils/format.js";
-import { ROLES } from "../utils/roles.js";
+import { ROLES, isTenantAdmin } from "../utils/roles.js";
 
 function SubscriptionSummary() {
   const { data: subscription, isPending, isError, isFetching, refetch } = useSubscription();
@@ -51,6 +51,89 @@ function SubscriptionSummary() {
   );
 }
 
+function OrganisationSummary() {
+  const { user, refreshUser } = useAuth();
+  const { data: tenant, isLoading } = useMyTenant();
+  const update = useUpdateTenant();
+  const [form, setForm] = useState({ name: "", contact_email: "", phone: "", address: "" });
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const canEdit = isTenantAdmin(user);
+
+  useEffect(() => {
+    if (!tenant) return;
+    setForm({
+      name: tenant.name || "",
+      contact_email: tenant.contact_email || "",
+      phone: tenant.phone || "",
+      address: tenant.address || "",
+    });
+  }, [tenant]);
+
+  async function save(event) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    try {
+      await update.mutateAsync(form);
+      // Re-read the current user so the sidebar/topbar organisation label
+      // (user.tenant_name) updates everywhere immediately.
+      await refreshUser();
+      setMessage("Your organisation details were updated.");
+    } catch (err) {
+      setError(errorMessage(err, "Could not update your organisation."));
+    }
+  }
+
+  return (
+    <section className="card space-y-4" aria-labelledby="profile-organisation-heading">
+      <div>
+        <h2 id="profile-organisation-heading" className="font-semibold">Organisation</h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          {canEdit
+            ? "Rename your organisation or update its contact details."
+            : "Only a tenant administrator can change these details."}
+        </p>
+      </div>
+      {isLoading ? (
+        <p role="status" className="text-sm text-slate-500 dark:text-slate-400">Loading organisation...</p>
+      ) : (
+        <form onSubmit={save} className="space-y-4">
+          {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+          {message && <p role="status" className="text-sm text-emerald-600">{message}</p>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block sm:col-span-2">
+              <span className="label">Organisation name</span>
+              <input className="input" required maxLength={150} value={form.name} disabled={!canEdit}
+                onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="label">Contact email</span>
+              <input className="input" type="email" value={form.contact_email} disabled={!canEdit}
+                onChange={(e) => setForm({ ...form, contact_email: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="label">Phone</span>
+              <input className="input" type="tel" maxLength={30} value={form.phone} disabled={!canEdit}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="label">Address / location</span>
+              <input className="input" maxLength={255} value={form.address} disabled={!canEdit}
+                onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </label>
+          </div>
+          {canEdit && (
+            <button type="submit" className="btn-primary" disabled={update.isPending}>
+              {update.isPending ? "Saving..." : "Save organisation"}
+            </button>
+          )}
+        </form>
+      )}
+    </section>
+  );
+}
+
 export default function Profile() {
   const { user, setUser } = useAuth();
   const update = useUpdateProfile();
@@ -85,6 +168,7 @@ export default function Profile() {
 
   return <div className="space-y-6">
     <div><h1 className="text-2xl font-semibold">Your profile</h1><p className="text-sm text-slate-500">Manage your personal details and account password.</p></div>
+    {user.tenant != null && user.role !== ROLES.SUPER_ADMIN && <OrganisationSummary />}
     {user.tenant != null && user.role !== ROLES.SUPER_ADMIN && <SubscriptionSummary />}
     <div className="grid gap-6 xl:grid-cols-2">
       <form onSubmit={save} className="card space-y-4">

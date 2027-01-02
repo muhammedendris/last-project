@@ -36,6 +36,15 @@ class TenantSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "slug", "plan", "created_at"]
 
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Organisation name is required.")
+        qs = Tenant.objects.filter(name__iexact=value).exclude(pk=self.instance.pk if self.instance else None)
+        if qs.exists():
+            raise serializers.ValidationError("An organisation with this name already exists.")
+        return value
+
     def get_plan(self, obj):
         subscription = getattr(obj, "subscription", None)
         return subscription.plan.code if subscription else None

@@ -61,14 +61,42 @@ class TenantViewSet(viewsets.ModelViewSet):
         return Tenant.objects.filter(pk=user.tenant_id)
 
     @extend_schema(responses=TenantSerializer)
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get", "patch"])
     def me(self, request):
-        """Return the authenticated user's tenant."""
-        if not request.user.tenant_id:
+        """Return (GET) or update (PATCH) the authenticated user's organisation."""
+        if getattr(request.user, "is_super_admin", False) or not request.user.tenant_id:
             return Response({"detail": "No tenant associated with this user."},
                             status=status.HTTP_404_NOT_FOUND)
         tenant = Tenant.objects.get(pk=request.user.tenant_id)
-        return Response(TenantSerializer(tenant).data)
+        if request.method == "GET":
+            return Response(TenantSerializer(tenant).data)
+
+        # Editing the organisation's identity is an administrator action.
+        if not IsTenantAdmin().has_permission(request, self):
+            return Response(
+                {"detail": "Only a tenant administrator may update the organisation."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # A tenant admin may edit their organisation's identity and contacts,
+        # but type and status are platform-controlled.
+        payload = {
+            key: value
+            for key, value in request.data.items()
+            if key not in {"tenant_type", "is_active"}
+        }
+        serializer = TenantSerializer(tenant, data=payload, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        from apps.audit.services import record_audit
+
+        record_audit(
+            request=request,
+            action="update",
+            entity="Tenant",
+            entity_id=tenant.pk,
+            details={"fields": list(serializer.validated_data)},
+        )
+        return Response(serializer.data)
 
     @extend_schema(responses=UsageSerializer)
     @action(detail=False, methods=["get"])
