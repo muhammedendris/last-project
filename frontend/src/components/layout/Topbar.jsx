@@ -30,7 +30,10 @@ export default function Topbar({ onToggleSidebar, sidebarOpen }) {
   const isPlatformAdmin = user?.role === ROLES.SUPER_ADMIN;
   const location = useLocation();
   const navigate = useNavigate();
-  const currentPage = getNavigation(user).find((item) => location.pathname === item.to || (!item.end && location.pathname.startsWith(`${item.to}/`)));
+  const navigation = getNavigation(user);
+  const currentPage = navigation.find((item) => location.pathname === item.to || (!item.end && location.pathname.startsWith(`${item.to}/`)));
+  // Quick-create targets only for modules this role's sidebar actually offers.
+  const quickCreate = QUICK_CREATE.filter((item) => navigation.some((nav) => nav.to === item.to));
 
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === "Escape") setMenu(null); };
@@ -92,7 +95,7 @@ export default function Topbar({ onToggleSidebar, sidebarOpen }) {
       <div className="relative z-20 flex shrink-0 items-center gap-1 sm:gap-2">
         <WorkspaceSearch />
         {/* Quick create — tenant workspaces only */}
-        {!isPlatformAdmin && (
+        {!isPlatformAdmin && quickCreate.length > 0 && (
         <div className="relative">
           <button onClick={() => toggle("create")}
             className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -102,7 +105,7 @@ export default function Topbar({ onToggleSidebar, sidebarOpen }) {
           </button>
           {menu === "create" && (
             <div className="topbar-panel fixed inset-x-4 top-[5.25rem] rounded-lg border border-slate-100 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-48">
-              {QUICK_CREATE.map((q) => (
+              {quickCreate.map((q) => (
                 <Link key={q.to} to={q.to} onClick={() => setMenu(null)}
                   className="flex min-h-11 items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700">
                   <Icon name={q.icon} className="h-4 w-4 text-slate-400" /> New {q.label}

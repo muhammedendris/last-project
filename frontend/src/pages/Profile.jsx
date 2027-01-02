@@ -9,7 +9,9 @@ import { formatDate } from "../utils/format.js";
 import { ROLES, isTenantAdmin } from "../utils/roles.js";
 
 function SubscriptionSummary() {
+  const { user } = useAuth();
   const { data: subscription, isPending, isError, isFetching, refetch } = useSubscription();
+  const canManage = isTenantAdmin(user);
 
   return (
     <section className="card space-y-4" aria-labelledby="profile-subscription-heading">
@@ -18,7 +20,7 @@ function SubscriptionSummary() {
           <h2 id="profile-subscription-heading" className="font-semibold">Plan subscription</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">This plan applies to your whole workspace.</p>
         </div>
-        <Link to="/billing" className="btn-secondary">View billing</Link>
+        {canManage && <Link to="/billing" className="btn-secondary">View billing</Link>}
       </div>
       {isPending ? (
         <p role="status" className="text-sm text-slate-500 dark:text-slate-400">Loading subscription...</p>

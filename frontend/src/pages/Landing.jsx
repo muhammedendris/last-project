@@ -4,7 +4,7 @@ import { usePlans } from "../api/billing.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import ThemeToggle from "../components/ui/ThemeToggle.jsx";
 import Icon from "../components/ui/Icon.jsx";
-import { ROLES } from "../utils/roles.js";
+import { ROLES, isTenantAdmin } from "../utils/roles.js";
 import "./Landing.css";
 
 const LINKS = [
@@ -65,7 +65,9 @@ export default function Landing() {
   const roleButtons = useRef([]);
   const homePath = user?.role === ROLES.SUPER_ADMIN ? "/platform" : "/dashboard";
   const startPath = user ? homePath : "/register";
-  const planPath = user ? (user.role === ROLES.SUPER_ADMIN ? "/platform" : "/billing") : "/register";
+  const planPath = user
+    ? (user.role === ROLES.SUPER_ADMIN ? "/platform" : isTenantAdmin(user) ? "/billing" : "/dashboard")
+    : "/register";
   const planList = Array.isArray(plans) ? plans : [];
 
   useEffect(() => {

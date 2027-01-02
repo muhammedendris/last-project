@@ -23,7 +23,19 @@ import PlatformConsole from "./pages/PlatformConsole.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import Profile from "./pages/Profile.jsx";
 import ConsultantProfile from "./pages/ConsultantProfile.jsx";
-import { CLIENT_ROLES, ROLES } from "./utils/roles.js";
+import { CLIENT_ROLES, ROLES, TENANT_ADMIN_ROLES } from "./utils/roles.js";
+
+// Roles that may open a module, mirroring the sidebar menus in
+// components/layout/navigation.js and the backend role_permissions.
+const BIDDING_ROLES = [ROLES.CLIENT_ADMIN, ROLES.PROCUREMENT_MANAGER, ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM, ROLES.CONSULTANT];
+const CONTRACTOR_ROLES = [ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM, ROLES.SITE_ENGINEER];
+// Every tenant role except the Procurement Manager sees the finance views
+// (Expenses / Payment certificates), matching the menus in navigation.js.
+const WEB_FINANCE_ROLES = [
+  ROLES.CLIENT_ADMIN, ROLES.FINANCE_CONTROLLER, ROLES.CLIENT_VIEWER,
+  ROLES.CONTRACTOR_ADMIN, ROLES.CONTRACTOR_PM, ROLES.SITE_ENGINEER,
+  ROLES.CONSULTANT,
+];
 
 export default function App() {
   return (
@@ -53,16 +65,35 @@ export default function App() {
         <Route path="consultants" element={
           <ProtectedRoute roles={CLIENT_ROLES}><Consultants /></ProtectedRoute>
         } />
-        <Route path="expenses" element={<Expenses />} />
-        <Route path="bidding" element={<Bidding />} />
-        <Route path="payments" element={<Payments />} />
-        <Route path="payments/:id" element={<Payments />} />
-        <Route path="workforce" element={<Workforce />} />
-        <Route path="materials" element={<Materials />} />
+        {/* Finance views (Expenses / Payment certificates) are part of the
+            shared project record for every tenant role (see the WORKSPACE
+            menus in navigation.js). */}
+        <Route path="expenses" element={
+          <ProtectedRoute roles={WEB_FINANCE_ROLES}><Expenses /></ProtectedRoute>
+        } />
+        <Route path="bidding" element={
+          <ProtectedRoute roles={BIDDING_ROLES}><Bidding /></ProtectedRoute>
+        } />
+        <Route path="payments" element={
+          <ProtectedRoute roles={WEB_FINANCE_ROLES}><Payments /></ProtectedRoute>
+        } />
+        <Route path="payments/:id" element={
+          <ProtectedRoute roles={WEB_FINANCE_ROLES}><Payments /></ProtectedRoute>
+        } />
+        <Route path="workforce" element={
+          <ProtectedRoute roles={CONTRACTOR_ROLES}><Workforce /></ProtectedRoute>
+        } />
+        <Route path="materials" element={
+          <ProtectedRoute roles={CONTRACTOR_ROLES}><Materials /></ProtectedRoute>
+        } />
         <Route path="documents" element={<Documents />} />
         <Route path="reports" element={<Reports />} />
-        <Route path="billing" element={<Billing />} />
-        <Route path="users" element={<Users />} />
+        <Route path="billing" element={
+          <ProtectedRoute roles={TENANT_ADMIN_ROLES}><Billing /></ProtectedRoute>
+        } />
+        <Route path="users" element={
+          <ProtectedRoute roles={TENANT_ADMIN_ROLES}><Users /></ProtectedRoute>
+        } />
         {/* Platform administration — Super Admin only (the backend enforces the
             same with IsSuperAdmin on every /platform/ endpoint). */}
         <Route
