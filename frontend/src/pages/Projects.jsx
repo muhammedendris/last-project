@@ -186,14 +186,6 @@ export default function Projects() {
               <input className="input" type="date" required value={form.end_date} onChange={update("end_date")} />
             </div>
           </div>
-          <div>
-            <label className="label">Total budget (ETB)</label>
-            <input className="input" type="number" min="0" step="0.01"
-              value={form.budget_total} onChange={update("budget_total")} />
-          </div>
-          {/* Reference-budget card from the recommendation engine, surfaced as
-              the budget is entered (SRS §4.10 line 1027). */}
-          {budgetRef?.result && <RecommendationCard rec={budgetRef.result} />}
           <div className="form-grid">
             <div>
               <label className="label">Manager</label>
@@ -210,6 +202,14 @@ export default function Projects() {
               </select>
             </div>
           </div>
+          <div>
+            <label className="label">Total budget (ETB)</label>
+            <input className="input" type="number" min="0" step="0.01"
+              value={form.budget_total} onChange={update("budget_total")} />
+          </div>
+          {/* Reference-budget card from the recommendation engine, surfaced as
+              the budget is entered (SRS §4.10 line 1027). */}
+          {budgetRef?.result && <RecommendationCard rec={budgetRef.result} />}
           <button type="submit" className="btn-primary w-full" disabled={!valid || createProject.isPending}>
             {createProject.isPending ? <Spinner /> : "Create Project"}
           </button>
